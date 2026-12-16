@@ -112,6 +112,8 @@
     detailByImage: new Map(),
     photoShowByImage: new Map(),
     highResByImage: new Map(),
+    albumPreviews: new Map(),
+    albumImageLoad: null,
     highResPending: new Map(),
     posterByImage: new Map(),
     previewPosterCache: new Map(),
@@ -3675,6 +3677,8 @@
 
   function resetCollection() {
     invalidateCollectionRequests();
+    cancelAlbumImageLoad();
+    state.albumPreviews.clear();
     state.downloadController?.abort();
     state.downloadPanel?.remove();
     state.downloadPanel = null;
@@ -3806,19 +3810,19 @@
     ];
   }
 
-  function siteAlbumImageUrlFromRaw(raw, base = location.href) {
+  function siteAlbumImageUrlFromRaw(raw, base = location.href, previews = null) {
     const value = unescapeEmbeddedUrl(raw).replace(/\\/g, "");
     if (!value) return "";
-    if (/^https?:\/\/img\.xchina\.io\/photos\d*\//i.test(value)) return siteAlbumOriginalImageUrl(value);
-    if (/^\/\/img\.xchina\.io\/photos\d*\//i.test(value)) return siteAlbumOriginalImageUrl(`https:${value}`);
-    if (/^\/photos\d*\/[A-Za-z0-9_-]+\/[^/?#]+\.(?:avif|jpe?g|png|webp)(?:[?#].*)?$/i.test(value)) {
-      return siteAlbumOriginalImageUrl(`https://img.xchina.io${value}`);
+    const url = absoluteUrl(value, /^\/photos\d*\//i.test(value) ? "https://img.xchina.io" : base);
+    if (!/^https?:\/\/img\.xchina\.io\/photos\d*\//i.test(url)) return "";
+    const original = siteAlbumOriginalImageUrl(url);
+    if (previews && original !== url) {
+      if (/[_-]\d+x\d+\.[a-z]+(?:[?#]|$)/i.test(url) && !previews.has(original)) previews.set(original, url);
     }
-    const url = absoluteUrl(value, base);
-    return /(^|\.)img\.xchina\.io\//i.test(url) ? siteAlbumOriginalImageUrl(url) : "";
+    return original;
   }
 
-  function siteAlbumDirectImageCandidates(doc, base) {
+  function siteAlbumDirectImageCandidates(doc, base, previews = null) {
     const albumId = siteAlbumIdFromUrl(base) || siteAlbumIdFromUrl(location.href);
     const candidates = [];
     const html = doc.documentElement?.innerHTML || "";
@@ -3827,7 +3831,7 @@
       .replace(/\\/g, "");
 
     function remember(url) {
-      const direct = siteAlbumImageUrlFromRaw(url, base);
+      const direct = siteAlbumImageUrlFromRaw(url, base, previews);
       if (!direct || !isFavoriteImageUrl(direct)) return;
       if (albumId && siteAlbumIdFromUrl(direct) !== albumId) return;
       candidates.push(direct);
@@ -3882,9 +3886,10 @@
     const album = siteAlbumIdFromUrl(base);
     if (!album) return 0;
     const urls = new Set();
+    const previews = new Map();
 
     function remember(raw, node = null) {
-      const url = siteAlbumImageUrlFromRaw(raw, base);
+      const url = siteAlbumImageUrlFromRaw(raw, base, previews);
       if (!url || !isMediaUrl(url) || isVideoUrl(url)) return;
       const imageAlbum = siteAlbumIdFromUrl(url);
       if (imageAlbum !== album) return;
@@ -3895,7 +3900,7 @@
       urls.add(url);
     }
 
-    for (const url of siteAlbumDirectImageCandidates(doc, base)) remember(url);
+    for (const url of siteAlbumDirectImageCandidates(doc, base, previews)) remember(url);
     for (const container of xchinaMainContainers(doc)) {
       container.querySelectorAll?.("img, source, a, meta, link").forEach((node) => {
         ["src", "currentSrc", "href", "content", "poster", "data-src", "data-original", "data-url", "data-full", "data-large", "srcset", "data-srcset"].forEach((attr) => {
@@ -3915,6 +3920,8 @@
 
     let added = 0;
     for (const url of urls) {
+      // A navigation probe must not mutate the active gallery.
+      if (accept === addImage && previews.has(url)) state.albumPreviews.set(url, previews.get(url));
       if (accept(url)) added += 1;
     }
     return added;
@@ -4010,10 +4017,9 @@
     return "";
   }
 
-  function setImageSourceWithFallback(img, url) {
+  function setImageSourceWithFallback(img, url, fallbackUrl = "") {
     img.dataset.sourceUrl = url || "";
     img.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
-    const previousSrc = img.currentSrc || img.src || "";
     img.dataset.fallbackTried = "";
     img.dataset.awaitingFallback = "";
     img.onload = () => {
@@ -4024,7 +4030,7 @@
         img.dataset.awaitingFallback = "";
         return;
       }
-      const fallback = alternateImageUrl(img.currentSrc || img.src || url) || (previousSrc && previousSrc !== url ? previousSrc : "");
+      const fallback = alternateImageUrl(url) || fallbackUrl;
       if (!fallback) {
         loadImageViaBlob(img, img.currentSrc || img.src || url);
         img.dataset.awaitingFallback = "";
@@ -4051,7 +4057,7 @@
       timeout: 30000,
       anonymous: false,
       onload: (response) => {
-        if (!img.isConnected || response.status < 200 || response.status >= 300 || !response.response) return;
+        if (!img.isConnected || img.dataset.sourceUrl !== url || response.status < 200 || response.status >= 300 || !response.response) return;
         const objectUrl = URL.createObjectURL(response.response);
         const previousObjectUrl = img.dataset.objectUrl || "";
         img.dataset.objectUrl = objectUrl;
@@ -4128,9 +4134,11 @@
     else if (index >= eagerLimit) img.dataset.xivDeferredImage = "true";
     img.decoding = "async";
     applyInitialAspectRatio(img, url);
-    setImageSourceWithFallback(img, url);
+    const preview = state.albumPreviews.get(url);
+    setImageSourceWithFallback(img, preview || url, preview ? url : "");
     img.addEventListener("load", () => {
-      if (!isLoadedPhotoLike(img)) rejectImage(url);
+      if (preview && img.currentSrc === url) state.albumPreviews.delete(url);
+      if (!preview && !isLoadedPhotoLike(img)) rejectImage(url);
       const previousRatio = state.mediaRatioByImage.get(keyForUrl(url)) || 0;
       rememberMediaRatio(url, img.naturalWidth || 0, img.naturalHeight || 0);
       if (img.naturalWidth > 0 && img.naturalHeight > 0) img.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
@@ -7312,6 +7320,9 @@
     img.decoding = "async";
     try { img.fetchPriority = "low"; } catch {}
     img.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
+    img.onerror = () => {
+      if (state.mediaPreloadCache.get(key)?.media === img) state.mediaPreloadCache.delete(key);
+    };
     img.src = url;
     state.mediaPreloadCache.set(key, { media: img, time: Date.now() });
   }
@@ -7338,8 +7349,141 @@
           }
         }
       }
+      // Release distant album originals when the user jumps through a long gallery.
+      if (state.albumImageLoad) {
+        for (const [key, item] of state.mediaPreloadCache) {
+          if (seen.has(key)) continue;
+          state.mediaPreloadCache.delete(key);
+          item.media.removeAttribute("src");
+        }
+      }
       urls.forEach(preloadLightboxImage);
     }, 30);
+  }
+
+  function cancelAlbumImageLoad() {
+    const job = state.albumImageLoad;
+    if (!job) return;
+    state.albumImageLoad = null;
+    clearTimeout(job.timer);
+    job.status.remove();
+    for (const img of [job.preview, job.pending, job.displayed]) {
+      if (!img) continue;
+      img.onload = img.onerror = null;
+      img.removeAttribute("src");
+      img.remove();
+    }
+  }
+
+  // Keep the gallery key and download URL on the original. Only swap the
+  // displayed node once the same photo's full-size pixels are ready to paint.
+  function showAlbumImage(url) {
+    const box = state.lightbox;
+    pauseLightboxMedia();
+    removeDirectLightboxMedia();
+    updateFavoriteButton(url);
+    const status = document.createElement("button");
+    status.type = "button";
+    status.className = "xiv-image-status";
+    status.setAttribute("aria-live", "polite");
+    status.disabled = true;
+    status.textContent = "正在加载图片…";
+    const preview = new Image();
+    preview.alt = "";
+    preview.dataset.sourceUrl = url;
+    preview.dataset.albumPreview = "true";
+    preview.decoding = "async";
+    preview.referrerPolicy = "no-referrer-when-downgrade";
+    const job = { preview, status, pending: null, displayed: null, timer: 0, commit: null };
+    state.albumImageLoad = job;
+    const current = () => state.albumImageLoad === job && box.dataset.active === "true";
+    box.append(preview, status);
+    const previewUrl = state.albumPreviews.get(url);
+    if (previewUrl) {
+      preview.onload = () => {
+        if (!current()) return;
+        const width = 100 * preview.naturalWidth / preview.naturalHeight;
+        preview.style.setProperty("--xiv-preview-width", `min(100vw, ${width}dvh)`);
+        if (status.disabled) status.hidden = true;
+        updateLightboxZoomHint(preview);
+      };
+      preview.onerror = () => { preview.removeAttribute("src"); };
+      preview.src = previewUrl;
+    }
+
+    const retry = (message) => {
+      if (!current()) return;
+      status.textContent = message;
+      status.disabled = false;
+      status.hidden = false;
+    };
+    loadAlbumOriginal(url, job, commit, retry);
+
+    function commit(img) {
+      if (!current() || job.pending !== img) return;
+      // Preserve pointer capture and the tap target until the gesture finishes.
+      if (state.lightboxSwipe || state.lightboxDrag) {
+        job.commit = () => commit(img);
+        return;
+      }
+      status.remove();
+      preview.onload = preview.onerror = null;
+      preview.replaceWith(img);
+      job.preview = job.pending = null;
+      job.displayed = img;
+      if (box.dataset.zoom === "actual") {
+        if (box.dataset.wheelZoom) {
+          for (const prop of ["--xiv-actual-width", "--xiv-actual-height"]) {
+            img.style.setProperty(prop, preview.style.getPropertyValue(prop));
+          }
+        } else {
+          prepareActualZoomMedia(img);
+          centerActualLightboxMedia();
+        }
+      }
+      requestAnimationFrame(() => { if (current()) updateLightboxZoomHint(img); });
+    }
+  }
+
+  function loadAlbumOriginal(url, job, commit, retry) {
+    const candidates = [...new Set([url, ...siteAlbumDerivedImageCandidates(url)])];
+    load(candidates.shift());
+    function load(src) {
+      const key = keyForUrl(src);
+      const cached = state.mediaPreloadCache.get(key);
+      state.mediaPreloadCache.delete(key);
+      const img = cached?.media || new Image();
+      job.pending = img;
+      img.alt = "";
+      img.dataset.sourceUrl = url;
+      img.decoding = "async";
+      img.fetchPriority = "high";
+      img.referrerPolicy = "no-referrer-when-downgrade";
+      const active = () => state.albumImageLoad === job && job.pending === img;
+      const failed = () => {
+        if (!active()) return;
+        img.onload = img.onerror = null;
+        job.pending = null;
+        clearTimeout(job.timer);
+        if (candidates.length) load(candidates.shift());
+        else retry("原图加载失败，点击重试");
+      };
+      img.onerror = failed;
+      img.onload = async () => {
+        img.onload = null;
+        try { await img.decode?.(); } catch { return failed(); }
+        if (!active()) return;
+        clearTimeout(job.timer);
+        img.onerror = null;
+        commit(img);
+      };
+      job.timer = setTimeout(() => retry("原图加载较慢，点击重试"), 8000);
+      if (!cached) img.src = src;
+      else if (img.complete) {
+        if (img.naturalWidth) img.onload();
+        else failed();
+      }
+    }
   }
 
   function scheduleLightboxHighResUpgrade(index, thumbUrl, openToken) {
@@ -7356,7 +7500,7 @@
         const img = ensureLightboxImage();
         img.dataset.xivCanZoom = "false";
         img.addEventListener("load", () => updateLightboxZoomHint(img), { once: true });
-        setImageSourceWithFallback(img, highResUrl);
+        setImageSourceWithFallback(img, highResUrl, thumbUrl);
         updateFavoriteButton(highResUrl, thumbUrl);
       }
       scheduleLightboxMediaPreload(index);
@@ -7463,6 +7607,7 @@
       return;
     }
     const transition = beginVideoTransition(index, direction);
+    cancelAlbumImageLoad();
     if (state.renderFrame) {
       cancelAnimationFrame(state.renderFrame);
       state.renderFrame = 0;
@@ -7487,11 +7632,19 @@
     clearTimeout(state.highResResolveTimer);
     const thumbUrl = state.images[index];
     ensureLightboxChrome();
+    const entering = state.lightbox.dataset.active !== "true";
     state.lightbox.dataset.active = "true";
     // Stop in-flight grid previews, not just queued work, while the player loads.
-    state.grid?.querySelectorAll('.xiv-tile[data-media-mounted="true"]').forEach(tile => {
-      if (isVideoUrl(tile.dataset.url || "")) setTileMediaMounted(tile, false);
-    });
+    if (entering) {
+      state.grid?.querySelectorAll('.xiv-tile[data-media-mounted="true"]').forEach(tile => {
+        if (isVideoUrl(tile.dataset.url || "")) setTileMediaMounted(tile, false);
+      });
+    }
+    if (isSiteAlbumImageUrl(thumbUrl) && /\/photos\d*\//i.test(thumbUrl)) {
+      showAlbumImage(thumbUrl);
+      scheduleLightboxMediaPreload(index);
+      return;
+    }
     if (isVideoUrl(thumbUrl)) {
       setLightboxVideo(thumbUrl, transition);
       state.root.dataset.lightboxActive = "true";
@@ -7511,6 +7664,7 @@
 
   function closeLightbox(resumeAutoScroll = true) {
     if (!state.lightbox) return;
+    cancelAlbumImageLoad();
     clearVideoTransition();
     pauseLightboxMedia();
     endLightboxDrag();
@@ -7592,6 +7746,7 @@
 
   function lightboxLoadedImageUrl() {
     const img = state.lightbox?.querySelector("img");
+    if (img?.dataset.albumPreview === "true") return "";
     const loaded = img?.currentSrc || img?.src || "";
     const source = img?.dataset?.sourceUrl || "";
     return normalizeMediaUrl(loaded.startsWith("blob:") ? source : loaded);
@@ -8582,6 +8737,10 @@
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
     claimEvent(event);
     if (Date.now() < state.lightboxSuppressClickUntil) return;
+    if (event.target?.closest?.(".xiv-image-status")) {
+      openLightbox(state.index);
+      return;
+    }
     if (event.target?.closest?.(".xiv-video-loading") || (event.target === state.lightbox && state.videoLoading)) {
       const video = state.lightboxVideoPlayer?.video;
       if (video?.paused) requestVideoPlayback(video, true);
@@ -8615,7 +8774,7 @@
     if (state.lightbox?.dataset.active !== "true" || event.button !== 0) return;
     if (event.target?.closest?.("#xiv-lightbox video")) return;
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
-    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom")) return;
+    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status")) return;
     if (state.lightbox.dataset.zoom === "actual" && event.target?.matches?.("img, video")) {
       claimEvent(event);
       state.lightboxDrag = {
@@ -8664,6 +8823,11 @@
   }
 
   function endLightboxDrag(event = null) {
+    const job = state.albumImageLoad;
+    if (job?.commit) {
+      requestAnimationFrame(job.commit);
+      job.commit = null;
+    }
     const drag = state.lightboxDrag;
     if (drag) {
       if (event && drag.pointerId !== event.pointerId) return;

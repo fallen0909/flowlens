@@ -30,6 +30,7 @@ const extract = name => {
 function context() {
   const timers = new Map(); let timerId = 0, now = 10000;
   const state = { pageUrls: new Set([base]), fetchedPages: new Set([base]), pendingPages: new Set(), failedPages: new Map(), images: [], expectedImages: 0, collectionGeneration: 1, collectionController: new AbortController(), active: true, stage: {scrollTop:0,clientHeight:800,scrollHeight:1000}, fetching:false, lastGalleryFetchAt:0 };
+  state.albumPreviews = new Map();
   const c = {
     state, URL, AbortController, DOMException, console, location: new URL(base), document: docFor(), window: {},
     Date: class extends Date { static now() { return now; } },
@@ -72,6 +73,8 @@ function context() {
   assert(c.isQueueCandidateUrl(base));
   c.collectFromDocument(c.document, base);
   assert.equal(c.state.images.length, 2);
+  assert.equal(c.state.albumPreviews.size, 2);
+  for (const src of c.state.images) assert.equal(c.state.albumPreviews.get(src), src.replace('.jpg','_600x0.webp'));
   assert(c.state.images.every(url => url.includes('/6a180f8c1ac36/') && url.endsWith('.jpg') && !url.includes('_600')));
   assert.equal(c.state.expectedImages, 32);
   assert.equal(c.state.pageUrls.size, 16);

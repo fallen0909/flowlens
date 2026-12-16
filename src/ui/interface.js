@@ -66,6 +66,18 @@
     #xiv-lightbox > .xiv-video-loading {
       position: absolute; inset: 0; z-index: 1; touch-action: none;
     }
+    /* Let pointer events handle one-finger swipes, including during decode. */
+    #xiv-lightbox[data-zoom="fit"]:has(> img) { touch-action: pinch-zoom; }
+    #xiv-lightbox[data-zoom="fit"] > img[data-album-preview="true"] {
+      width: var(--xiv-preview-width, auto);
+    }
+    #xiv-lightbox > .xiv-image-status {
+      z-index: 3; border: 0; cursor: pointer;
+    }
+    #xiv-lightbox > .xiv-image-status:disabled { pointer-events: none; }
+    #xiv-lightbox > .xiv-image-status[hidden],
+    #xiv-lightbox[data-zoom="actual"] > .xiv-image-status { display: none !important; }
+    #xiv-lightbox > .xiv-image-status,
     .xiv-video-loading > [role="status"] {
       position: absolute; bottom: 14%; left: 50%; transform: translateX(-50%);
       padding: 8px 16px; border-radius: 999px; background: rgba(0,0,0,.74); color: #fff;
