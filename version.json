@@ -1,11 +1,11 @@
 {
-  "version": "2.0.26",
+  "version": "2.0.27",
   "desktop": {
-    "version": "2.0.26",
+    "version": "2.0.27",
     "recommendedEntry": "flowlens-desktop.user.js"
   },
   "mobile": {
-    "version": "2.0.26",
+    "version": "2.0.27",
     "entry": "flowlens-mobile-all.user.js",
     "loader": "single-file-bundle"
   }

@@ -68,9 +68,6 @@
     }
     /* Let pointer events handle one-finger swipes, including during decode. */
     #xiv-lightbox[data-zoom="fit"]:has(> img) { touch-action: pinch-zoom; }
-    #xiv-lightbox[data-zoom="fit"] > img[data-album-preview="true"] {
-      width: var(--xiv-preview-width, auto);
-    }
     #xiv-lightbox > .xiv-image-status {
       z-index: 3; border: 0; cursor: pointer;
     }

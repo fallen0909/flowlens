@@ -6,7 +6,7 @@ const { parseHTML } = await import(process.env.FLOWLENS_TEST_DOM || 'linkedom');
 const core = fs.readFileSync(new URL('../src/core/flowlens-core.js', import.meta.url), 'utf8');
 const { document } = parseHTML('<html><body><div id="box" data-active="true" data-zoom="fit"></div></body></html>');
 const box = document.getElementById('box');
-const state = { lightbox: box, albumPreviews: new Map(), mediaPreloadCache: new Map() };
+const state = { lightbox: box, albumPreviews: new Map(), mediaPreloadCache: new Map(), albumGridLoads: new Map() };
 const timers = new Map();
 const frames = [];
 const original = n => 'https://img.xchina.io/photos/6613cf47915e9/000' + n + '.jpg';
@@ -22,11 +22,13 @@ const ctx = vm.createContext({
   document, state, Image, keyForUrl: url => url, isVideoUrl: () => false, shouldKeepReferrer: () => true,
   siteAlbumDerivedImageCandidates: url => [alternate(url), url],
   updateFavoriteButton(url) { box.dataset.favorite = url; },
-  updateLightboxZoomHint() {}, pauseLightboxMedia() {}, removeDirectLightboxMedia() {},
+  updateLightboxZoomHint() {}, pauseLightboxMedia() {}, removeDirectLightboxMedia() {}, scheduleTileMediaReconcile() {},
+  prepareActualZoomMedia: () => true, centerActualLightboxMedia() {}, syncLightboxZoomButton() {},
   setTimeout(fn) { timers.set(fn, fn); return fn; }, clearTimeout(id) { timers.delete(id); },
   requestAnimationFrame(fn) { frames.push(fn); }, normalizeMediaUrl: url => url
 });
 for (const name of ['cancelAlbumImageLoad', 'showAlbumImage', 'loadAlbumOriginal', 'lightboxLoadedImageUrl',
+  'upgradeVisibleAlbumTiles', 'releaseAlbumGridLoad', 'stopAlbumGridLoads', 'toggleLightboxZoom',
   'clearOldMediaPreloads', 'preloadLightboxImage', 'endLightboxDrag']) {
   const start = core.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);
@@ -93,3 +95,46 @@ while (frames.length) frames.shift()();
 assert.equal(box.children.length, 0);
 assert.equal(timers.size, 0);
 console.log('PASS alternate same-photo URL, decode failure, retry, slow response without a preview and close during decode');
+
+const grid = document.createElement('section');
+document.body.append(grid);
+const updates = [1, 2, 3].map(n => {
+  const tile = document.createElement('div');
+  tile.className = 'xiv-tile';
+  tile.dataset.url = original(n);
+  const img = new Image();
+  Object.assign(img, { currentSrc: preview(n), naturalWidth: 600, naturalHeight: 900 });
+  tile.append(img);
+  grid.append(tile);
+  return { tile, mounted: true, rect: { top: (n-1)*400, bottom: n*400 } };
+});
+const loads = state.albumGridLoads;
+ctx.upgradeVisibleAlbumTiles(updates, { top: 0, bottom: 400 });
+assert.deepEqual([...loads.keys()], [original(1)]);
+ctx.upgradeVisibleAlbumTiles(updates, { top: 0, bottom: 1200 });
+assert.equal(loads.size, 2);
+const gridJob = loads.get(original(1));
+const small = gridJob.pending;
+Object.assign(small, { naturalWidth: 600, naturalHeight: 900 });
+await small.onload();
+assert.equal(gridJob.pending.src, alternate(original(1)), 'a thumbnail response should try the other original');
+const full = gridJob.pending;
+Object.assign(full, { naturalWidth: 1800, naturalHeight: 2700 });
+await full.onload();
+assert.equal(updates[0].tile.firstElementChild, full);
+assert.equal(loads.size, 1);
+const inflight = loads.get(original(2)).pending;
+ctx.stopAlbumGridLoads(original(2));
+assert.equal(loads.size, 0);
+const promoted = open(2);
+assert.equal(promoted.pending, inflight);
+assert.equal(inflight.fetchPriority, 'high');
+ctx.toggleLightboxZoom();
+assert.equal(box.dataset.zoom, 'fit');
+assert.ok(!promoted.status.hidden);
+await inflight.onload();
+assert.equal(box.dataset.zoom, 'actual');
+assert.equal(box.querySelector('img'), inflight);
+ctx.cancelAlbumImageLoad();
+assert.equal(timers.size, 0);
+console.log('PASS visible-only grid upgrades, two downloads, undersized response recovery, in-flight reuse and original-only zoom');

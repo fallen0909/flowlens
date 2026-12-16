@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens mobile
 // @namespace    local.flowlens.mobile.all
-// @version      2.0.26
+// @version      2.0.27
 // @description  FlowLens mobile release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -28,7 +28,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.26";
+  const VERSION = "2.0.27";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-16", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "cd2-stream-local-playback", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -1511,6 +1511,7 @@
     photoShowByImage: new Map(),
     highResByImage: new Map(),
     albumPreviews: new Map(),
+    albumGridLoads: new Map(),
     albumImageLoad: null,
     highResPending: new Map(),
     posterByImage: new Map(),
@@ -5536,6 +5537,7 @@
     setImageSourceWithFallback(img, preview || url, preview ? url : "");
     img.addEventListener("load", () => {
       if (preview && img.currentSrc === url) state.albumPreviews.delete(url);
+      if (preview && img.currentSrc === preview) scheduleTileMediaReconcile();
       if (!preview && !isLoadedPhotoLike(img)) rejectImage(url);
       const previousRatio = state.mediaRatioByImage.get(keyForUrl(url)) || 0;
       rememberMediaRatio(url, img.naturalWidth || 0, img.naturalHeight || 0);
@@ -7178,6 +7180,7 @@
     window.addEventListener("beforeunload", saveViewerPosition);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
+        stopAlbumGridLoads();
         clearVideoPreloads();
         clearVideoTransition();
         saveViewerPosition();
@@ -7460,7 +7463,62 @@
       else state.nearMediaTiles.delete(tile);
       setTileMediaMounted(tile, mounted, rect);
     }
+    if (state.albumPreviews?.size || state.albumGridLoads?.size) upgradeVisibleAlbumTiles(updates, viewport);
     pumpVideoPreviewQueue();
+  }
+
+  // Use the viewport measurements from reconciliation, not the much larger
+  // mounting margin. Keep at most two original downloads behind the previews.
+  function upgradeVisibleAlbumTiles(updates, viewport) {
+    const visible = new Map();
+    for (const { tile, mounted, rect } of updates) {
+      if (!mounted || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+      const url = tile.dataset.url;
+      const preview = state.albumPreviews.get(url);
+      if (!preview) continue;
+      const img = tile.querySelector(":scope > img");
+      if (img?.currentSrc === preview && img.naturalWidth && !img.dataset.albumFailed) visible.set(url, img);
+    }
+    for (const [url, job] of state.albumGridLoads) {
+      if (visible.get(url) !== job.preview) releaseAlbumGridLoad(url, job);
+    }
+    for (const [url, preview] of visible) {
+      if (state.albumGridLoads.size >= 2) break;
+      if (state.albumGridLoads.has(url)) continue;
+      const job = { preview, grid: true };
+      state.albumGridLoads.set(url, job);
+      const finish = (img) => {
+        if (state.albumGridLoads.get(url) !== job) return;
+        if (img && preview.isConnected && preview.closest(".xiv-tile")?.dataset.url === url) {
+          img.dataset.albumOriginal = "true";
+          preview.replaceWith(img);
+          job.pending = null;
+        } else {
+          preview.dataset.albumFailed = "true";
+        }
+        releaseAlbumGridLoad(url, job);
+        scheduleTileMediaReconcile();
+      };
+      loadAlbumOriginal(url, job, finish, () => finish(null));
+    }
+  }
+
+  function releaseAlbumGridLoad(url, job, promote = false) {
+    state.albumGridLoads.delete(url);
+    clearTimeout(job.timer);
+    const img = job.pending;
+    job.pending = null;
+    if (!img) return;
+    img.onload = img.onerror = null;
+    if (promote && img.src === url) {
+      state.mediaPreloadCache.set(keyForUrl(url), { media: img, time: Date.now() });
+    } else {
+      img.removeAttribute("src");
+    }
+  }
+
+  function stopAlbumGridLoads(target = "") {
+    for (const [url, job] of state.albumGridLoads) releaseAlbumGridLoad(url, job, url === target);
   }
 
   function resumeTileMedia() {
@@ -7469,6 +7527,7 @@
   }
 
   function stopTileMediaObserver() {
+    if (state.albumGridLoads?.size) stopAlbumGridLoads();
     clearTimeout(state.tileMediaReconcileTimer);
     state.tileMediaReconcileTimer = 0;
     state.tileMediaObserver?.disconnect();
@@ -8232,6 +8291,8 @@
       state.highResByImage.set(key, directOriginal);
       return directOriginal;
     }
+    // A direct album original also wins for downloads. Other paths are fallbacks.
+    if (/^https?:\/\/img\.xchina\.io\/photos\d*\//i.test(imageUrl) && isFavoriteImageUrl(imageUrl)) return imageUrl;
     const siteAlbumDerived = siteAlbumDerivedImageCandidates(imageUrl).find(isFavoriteImageUrl) || "";
     if (siteAlbumDerived) {
       state.highResByImage.set(key, siteAlbumDerived);
@@ -8764,7 +8825,21 @@
     if (!job) return;
     state.albumImageLoad = null;
     clearTimeout(job.timer);
+    clearTimeout(job.hintTimer);
     job.status.remove();
+    // Return the decoded original to its card, even if it finished in the viewer.
+    if (job.displayed && job.slot?.isConnected && job.slot.closest(".xiv-tile")?.dataset.url === job.url) {
+      const img = job.displayed;
+      img.dataset.albumOriginal = "true";
+      img.style.removeProperty("--xiv-actual-width");
+      img.style.removeProperty("--xiv-actual-height");
+      delete img.dataset.xivWheelBaseWidth;
+      delete img.dataset.xivWheelBaseHeight;
+      delete img.dataset.xivWheelZoomKey;
+      img.title = "";
+      job.slot.replaceWith(img);
+      job.displayed = null;
+    }
     for (const img of [job.preview, job.pending, job.displayed]) {
       if (!img) continue;
       img.onload = img.onerror = null;
@@ -8785,24 +8860,34 @@
     status.className = "xiv-image-status";
     status.setAttribute("aria-live", "polite");
     status.disabled = true;
-    status.textContent = "正在加载图片…";
+    status.textContent = "正在加载原图…";
     const preview = new Image();
     preview.alt = "";
     preview.dataset.sourceUrl = url;
     preview.dataset.albumPreview = "true";
     preview.decoding = "async";
     preview.referrerPolicy = "no-referrer-when-downgrade";
-    const job = { preview, status, pending: null, displayed: null, timer: 0, commit: null };
+    const tile = state.grid?.querySelector(`.xiv-tile[data-index="${state.index}"]`);
+    const slot = tile?.dataset.url === url ? tile.querySelector(":scope > img") : null;
+    const job = { url, slot, preview, status, pending: null, displayed: null, timer: 0, commit: null };
     state.albumImageLoad = job;
     const current = () => state.albumImageLoad === job && box.dataset.active === "true";
+    if (slot?.complete && slot.naturalWidth && (slot.dataset.albumOriginal === "true" || slot.currentSrc === url)) {
+      job.slot = createTileMediaPlaceholder(url, slot.naturalWidth / slot.naturalHeight);
+      slot.replaceWith(job.slot);
+      slot.style.removeProperty("aspect-ratio");
+      job.preview = null;
+      job.displayed = slot;
+      box.append(slot);
+      requestAnimationFrame(() => { if (current()) updateLightboxZoomHint(slot); });
+      return;
+    }
     box.append(preview, status);
     const previewUrl = state.albumPreviews.get(url);
     if (previewUrl) {
       preview.onload = () => {
         if (!current()) return;
-        const width = 100 * preview.naturalWidth / preview.naturalHeight;
-        preview.style.setProperty("--xiv-preview-width", `min(100vw, ${width}dvh)`);
-        if (status.disabled) status.hidden = true;
+        if (status.disabled && !job.zoomRequested && job.hintTimer) status.hidden = true;
         updateLightboxZoomHint(preview);
       };
       preview.onerror = () => { preview.removeAttribute("src"); };
@@ -8815,6 +8900,10 @@
       status.disabled = false;
       status.hidden = false;
     };
+    job.hintTimer = setTimeout(() => {
+      job.hintTimer = 0;
+      if (current() && job.pending) status.hidden = false;
+    }, 500);
     loadAlbumOriginal(url, job, commit, retry);
 
     function commit(img) {
@@ -8824,12 +8913,17 @@
         job.commit = () => commit(img);
         return;
       }
+      clearTimeout(job.hintTimer);
       status.remove();
       preview.onload = preview.onerror = null;
       preview.replaceWith(img);
       job.preview = job.pending = null;
       job.displayed = img;
-      if (box.dataset.zoom === "actual") {
+      if (job.zoomRequested) {
+        toggleLightboxZoom();
+      } else if (job.wheel) {
+        lightboxWheelZoom(job.wheel);
+      } else if (box.dataset.zoom === "actual") {
         if (box.dataset.wheelZoom) {
           for (const prop of ["--xiv-actual-width", "--xiv-actual-height"]) {
             img.style.setProperty(prop, preview.style.getPropertyValue(prop));
@@ -8848,16 +8942,16 @@
     load(candidates.shift());
     function load(src) {
       const key = keyForUrl(src);
-      const cached = state.mediaPreloadCache.get(key);
-      state.mediaPreloadCache.delete(key);
+      const cached = !job.grid && state.mediaPreloadCache.get(key);
+      if (cached) state.mediaPreloadCache.delete(key);
       const img = cached?.media || new Image();
       job.pending = img;
       img.alt = "";
       img.dataset.sourceUrl = url;
       img.decoding = "async";
-      img.fetchPriority = "high";
+      img.fetchPriority = job.grid ? "low" : "high";
       img.referrerPolicy = "no-referrer-when-downgrade";
-      const active = () => state.albumImageLoad === job && job.pending === img;
+      const active = () => job.pending === img && (job.grid ? state.albumGridLoads.get(url) === job : state.albumImageLoad === job);
       const failed = () => {
         if (!active()) return;
         img.onload = img.onerror = null;
@@ -8871,11 +8965,13 @@
         img.onload = null;
         try { await img.decode?.(); } catch { return failed(); }
         if (!active()) return;
+        const preview = job.preview?.naturalWidth ? job.preview : job.slot;
+        if (preview?.naturalWidth && img.naturalWidth <= preview.naturalWidth && img.naturalHeight <= preview.naturalHeight) return failed();
         clearTimeout(job.timer);
         img.onerror = null;
         commit(img);
       };
-      job.timer = setTimeout(() => retry("原图加载较慢，点击重试"), 8000);
+      job.timer = setTimeout(() => retry("原图加载较慢，点击重试"), job.grid ? 30000 : 8000);
       if (!cached) img.src = src;
       else if (img.complete) {
         if (img.naturalWidth) img.onload();
@@ -9034,6 +9130,7 @@
     state.lightbox.dataset.active = "true";
     // Stop in-flight grid previews, not just queued work, while the player loads.
     if (entering) {
+      stopAlbumGridLoads(thumbUrl);
       state.grid?.querySelectorAll('.xiv-tile[data-media-mounted="true"]').forEach(tile => {
         if (isVideoUrl(tile.dataset.url || "")) setTileMediaMounted(tile, false);
       });
@@ -10099,6 +10196,13 @@
 
   function toggleLightboxZoom() {
     if (!state.lightbox) return;
+    const job = state.albumImageLoad;
+    if (job?.preview) {
+      job.zoomRequested = !job.zoomRequested;
+      job.wheel = null;
+      job.status.hidden = false;
+      return;
+    }
     const zoomed = state.lightbox.dataset.zoom === "actual";
     if (zoomed) {
       state.lightbox.dataset.zoom = "fit";
@@ -10288,6 +10392,14 @@
     const lb = state.lightbox;
     const media = lb?.querySelector("img, video");
     if (!lb || !media) return false;
+    const job = state.albumImageLoad;
+    if (job?.preview === media) {
+      const { deltaX, deltaY, clientX, clientY } = event;
+      job.wheel = { deltaX, deltaY, clientX, clientY };
+      job.zoomRequested = false;
+      job.status.hidden = false;
+      return true;
+    }
     const rect = media.getBoundingClientRect?.();
     if (!rect?.width || !rect?.height) return false;
 
@@ -14115,9 +14227,6 @@
     }
     /* Let pointer events handle one-finger swipes, including during decode. */
     #xiv-lightbox[data-zoom="fit"]:has(> img) { touch-action: pinch-zoom; }
-    #xiv-lightbox[data-zoom="fit"] > img[data-album-preview="true"] {
-      width: var(--xiv-preview-width, auto);
-    }
     #xiv-lightbox > .xiv-image-status {
       z-index: 3; border: 0; cursor: pointer;
     }
@@ -14324,5 +14433,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.26";
+  window.__FLOWLENS_VERSION__ = "2.0.27";
 })();
