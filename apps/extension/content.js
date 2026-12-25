@@ -3392,6 +3392,9 @@
       const hosts = parsed.hostname === "video-cf.twimg.com"
         ? ["video-cf.twimg.com", "video.twimg.com", "twimg.moonchan.xyz"]
         : ["video.twimg.com", "video-cf.twimg.com", "twimg.moonchan.xyz"];
+      // The profile site retired the old proxy. Keep its own player as the
+      // last fallback instead of sending the video to a third host.
+      if (location.hostname === "x.810114.xyz") hosts.pop();
       if (hosts.includes(state.preferredVideoHost)) hosts.sort((a, b) => Number(b === state.preferredVideoHost) - Number(a === state.preferredVideoHost));
       return hosts.map(host => { const source = new URL(parsed.href); source.hostname = host; source.port = ""; return source.href; });
     } catch { return [url]; }
@@ -3815,7 +3818,7 @@
   const videoSourceRequests = new WeakMap();
   function setVideoSourceWithFallback(video, url, autoplay = false) {
     const sources = video.dataset.allowFallback === "false" ? [url] : videoSourceCandidates(url);
-    const request = { sources, index: 0, autoplay };
+    const request = { sources, index: 0, autoplay, profile: location.hostname === "x.810114.xyz" && sources.length > 1 };
     delete video.dataset.played;
     videoSourceRequests.set(video, request);
     loadVideoSourceAttempt(video, request);
@@ -3841,6 +3844,24 @@
     const stillLoading = () => videoSourceRequests.get(video) === request && request.index === index
       && video.isConnected && video.readyState < 2 && video.dataset.played !== "true";
     const elapsed = Date.now() - request.startedAt;
+    if (request.profile) {
+      // A slow first byte is common on the profile CDN. Count idle time, not
+      // download duration. Errors still move to the next host immediately.
+      const idleLimit = index === 0 ? 8000 : 6000;
+      const checkIdle = () => {
+        if (!stillLoading()) return;
+        const now = Date.now();
+        const idle = now - (request.progressAt || request.startedAt);
+        const remaining = Math.min(idleLimit - idle, 30000 - (now - request.startedAt));
+        if (remaining > 0) {
+          video.dataset.loadTimer = String(window.setTimeout(checkIdle, remaining));
+        } else {
+          advanceVideoSource(video);
+        }
+      };
+      video.dataset.loadTimer = String(window.setTimeout(checkIdle, Math.max(0, idleLimit - elapsed)));
+      return;
+    }
     const last = request.index + 1 >= request.sources.length;
     const firstDeadline = last ? 10000 : request.autoplay ? 2500 : 5000;
     video.dataset.loadTimer = String(window.setTimeout(() => {
@@ -3871,6 +3892,14 @@
       video.dataset.flSourceFailed = "true";
       video.dataset.flPlaybackBlocked = "true";
       if (state.lightboxVideoPlayer?.video === video) {
+        if (request.profile) {
+          const player = state.lightboxVideoPlayer;
+          // Replacing a frame inside its error callback can re-enter teardown.
+          queueMicrotask(() => {
+            if (videoSourceRequests.get(video) === request && video.dataset.flSourceFailed === "true"
+              && video.readyState < 2) openProfileNativePlayer(player);
+          });
+        }
         const label = state.videoLoading?.querySelector("span");
         if (label) label.textContent = "加载失败，点此重试";
         updateStatus("视频源无法加载，请点击重试");
@@ -3950,6 +3979,7 @@
     video.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
     video.addEventListener("loadedmetadata", () => {
       const request = videoSourceRequests.get(video);
+      if (request?.profile) request.progressAt = Date.now();
       if (request?.resumeAt > 0 && request.resumeAt < video.duration) {
         try { video.currentTime = request.resumeAt; } catch {}
       }
@@ -7059,6 +7089,57 @@
     transition.deadline = setTimeout(finish, 350);
   }
 
+  function profilePlayerSource(url) {
+    if (location.hostname !== "x.810114.xyz") return "";
+    const expected = normalizeX810114VideoUrl(url);
+    if (!/^https:\/\/video-cf\.twimg\.com\/[^?#]+\.mp4(?:[?#]|$)/i.test(expected)) return "";
+    // Keep the exact URL from the corresponding site player when present.
+    // Never import arbitrary frame markup, scripts, or a neighbouring video.
+    for (const frame of document.querySelectorAll('main iframe[title="video-player"][srcdoc]')) {
+      if (state.root?.contains(frame)) continue;
+      const template = document.createElement("template");
+      template.innerHTML = frame.getAttribute("srcdoc");
+      const raw = template.content.querySelector("video source[src], video[src]")?.getAttribute("src");
+      if (!raw || !/^https:\/\/video(?:-cf)?\.twimg\.com\//i.test(raw)) continue;
+      if (normalizeX810114VideoUrl(raw) === expected) return raw;
+    }
+    return expected;
+  }
+
+  function openProfileNativePlayer(player) {
+    const box = state.lightbox;
+    if (!player || state.lightboxVideoPlayer !== player || box?.dataset.active !== "true"
+      || normalizeMediaUrl(state.images[state.index]) !== player.url) return;
+    const src = profilePlayerSource(player.url);
+    if (!src) return;
+    // Mirror the site's sandbox and typed source. No parent access or custom
+    // timers here: controls stay usable even if the browser blocks autoplay.
+    const frame = document.createElement("iframe");
+    frame.title = "video-player";
+    frame.className = "xiv-video-frame";
+    frame.dataset.nativePlayer = "true";
+    frame.dataset.mediaUrl = player.url;
+    frame.referrerPolicy = "no-referrer";
+    frame.sandbox = "allow-scripts allow-presentation";
+    frame.allow = "autoplay; fullscreen; picture-in-picture";
+    frame.allowFullscreen = true;
+    const ratio = videoSizeFromUrl(player.url);
+    if (ratio) frame.style.setProperty("--xiv-video-ratio", String(ratio.width / ratio.height));
+    const template = document.createElement("template");
+    template.innerHTML = '<video controls playsinline autoplay preload="metadata"><source type="video/mp4"></video>';
+    const video = template.content.querySelector("video");
+    const poster = player.video.poster;
+    if (poster && /^https:\/\//i.test(poster)) video.setAttribute("poster", poster);
+    video.querySelector("source").setAttribute("src", src);
+    frame.srcdoc = videoFrameSrcDoc().replace("<body></body>", () => "<body>" + template.innerHTML + "</body>");
+    clearVideoTransition();
+    clearVideoPreloads();
+    pauseLightboxMedia();
+    removeDirectLightboxMedia();
+    box.appendChild(frame);
+    updateStatus("已切换到原站播放方式，若未自动播放，请点视频内的播放键");
+  }
+
   function showVideoLoading(player) {
     if (player.video.readyState >= 2 && !player.video.error) return;
     const loading = document.createElement("div");
@@ -7067,6 +7148,13 @@
     label.setAttribute("role", "status");
     label.textContent = "正在加载视频…";
     loading.appendChild(label);
+    if (location.hostname === "x.810114.xyz" && /^https:\/\/video-cf\.twimg\.com\/[^?#]+\.mp4(?:[?#]|$)/i.test(player.url)) {
+      const native = document.createElement("button");
+      native.className = "xiv-native-play";
+      native.type = "button";
+      native.textContent = "用原站方式播放";
+      loading.appendChild(native);
+    }
     state.videoLoading = loading;
     state.lightbox.appendChild(loading);
     const ready = () => {
@@ -7831,7 +7919,8 @@
     const urls = new Set();
     const limited = navigator.connection?.saveData || /^(?:slow-)?2g$/.test(navigator.connection?.effectiveType || "");
     if (limited) return [];
-    const limit = window.innerWidth <= 820 || navigator.connection?.effectiveType === "3g" ? 1 : VIDEO_PRELOAD_AHEAD;
+    const limit = window.location?.hostname === "x.810114.xyz" || window.innerWidth <= 820
+      || navigator.connection?.effectiveType === "3g" ? 1 : VIDEO_PRELOAD_AHEAD;
     for (let step = 1; step < state.images.length && urls.size < limit; step += 1) {
       const index = (state.index + step) % state.images.length;
       const url = state.images[index];
@@ -7989,6 +8078,11 @@
 
     const request = videoSourceRequests.get(video);
     if (request) {
+      // Do not let an old background timer consume the user's startup budget.
+      if (request.profile && !request.autoplay && video.readyState < 2) {
+        request.startedAt = Date.now();
+        request.progressAt = 0;
+      }
       // Reuse the actual buffer, including a request still in flight. Changing
       // src or calling load() here would discard the buffered first frame.
       request.autoplay = true;
@@ -8068,6 +8162,10 @@
       unloadVideoElement(video);
     });
     state.lightbox?.querySelectorAll("iframe[data-media-url]").forEach((iframe) => {
+      if (iframe.dataset.nativePlayer === "true") {
+        iframe.remove();
+        return;
+      }
       try { iframe.contentDocument?.querySelectorAll("video").forEach(unloadVideoElement); } catch {}
       const url = normalizeMediaUrl(iframe.dataset.mediaUrl || "");
       iframe.contentWindow?.postMessage({ type: "XIV_VIDEO_CONTROL", action: "pause", url }, "*");
@@ -8257,6 +8355,10 @@
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
     claimEvent(event);
     if (Date.now() < state.lightboxSuppressClickUntil) return;
+    if (event.target?.closest?.(".xiv-native-play")) {
+      openProfileNativePlayer(state.lightboxVideoPlayer);
+      return;
+    }
     if (event.target?.closest?.(".xiv-image-status")) {
       state.lightboxGestureToken = Date.now();
       openLightbox(state.index);
@@ -8297,7 +8399,7 @@
     if (state.lightbox?.dataset.active !== "true" || event.button !== 0) return;
     if (event.target?.closest?.("#xiv-lightbox video")) return;
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
-    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status")) return;
+    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status, .xiv-native-play")) return;
     if (state.lightbox.dataset.zoom === "actual" && event.target?.matches?.("img, video")) {
       claimEvent(event);
       state.lightboxDrag = {

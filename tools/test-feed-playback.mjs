@@ -72,3 +72,34 @@ assert.equal(await context.chooseLargestImage(["https://site.test/photos/Other.j
 assert.equal(await context.chooseLargestImage(["https://site.test/photos/foo.jpg"],thumb),thumb);
 assert.equal(context.samePhotoVariant("https://site.test/photo.jpg?id=2","https://site.test/photo.jpg?id=1"),false);
 console.log("PASS stale index recovery and unrelated high-resolution image exclusion");
+
+// Replay a CDN whose first response arrives after the old 2.5 second timer.
+{
+  const timers = new Map();
+  let now = 10000, id = 0;
+  context.window = { setTimeout(fn, delay) { timers.set(++id, {fn, delay}); return id; } };
+  context.clearTimeout = i => timers.delete(i);
+  context.Date = {now: () => now};
+  context.requestVideoPlayback = () => {};
+  vm.runInContext(code.slice(code.indexOf("  const videoSourceRequests"), code.indexOf("  const videoPlayRequests")), context);
+  const video = {isConnected:true, readyState:0, dataset:{}, load(){}};
+  context.setVideoSourceWithFallback(video, cf, true);
+  const request = vm.runInContext("videoSourceRequests",context).get(video);
+  assert.equal(request.sources.length,2);
+  const timer = () => timers.get(Number(video.dataset.loadTimer));
+  assert.equal(timer().delay,8000);
+  now += 3900;
+  request.progressAt = now;
+  now += 4100;
+  timer().fn();
+  assert.equal(video.src,cf);
+  assert.equal(timer().delay,3900);
+  now += 3900;
+  timer().fn();
+  assert.equal(video.src,raw);
+  assert.equal(timer().delay,6000);
+  video.readyState = 2;
+  timer().fn();
+  assert.equal(video.dataset.flSourceFailed,undefined);
+  console.log("PASS X slow startup, idle deadline after progress and no timeout after decoding");
+}
