@@ -40,7 +40,7 @@ for (const path of [files.desktop, files.mobile, "flowlens-desktop-preview.user.
   assert(content.includes(`// FlowLens module: src/core/version.js`), `${path} has stale version center require`);
   assert(!/^\/\/\s*@require\s/m.test(content), `${path} still depends on mutable remote modules`);
   assert(content.includes("// @grant        GM_addValueChangeListener"), `${path} cannot sync remote setting changes`);
-  assert(content.includes("// @grant        GM_openInTab"), `${path} cannot open completed CloudDrive2 playback`);
+  assert(!/link-grabber|collectPageDownloadLinks|GM_openInTab|data-cd2-setting|抓取磁力/.test(content), "retired magnet controls or permission in " + path);
   assert(content.includes("// @connect      localhost"), `${path} cannot connect to local CloudDrive2`);
 }
 
@@ -84,20 +84,13 @@ const core = await text("src/core/flowlens-core.js");
 const syncIndexesBody = core.match(/function syncTileIndexes\(\) \{([\s\S]*?)\n  \}/)?.[1] || "";
 assert(syncIndexesBody.includes("indexByKey") && !syncIndexesBody.includes("state.images.indexOf"), "tile index synchronization regressed to quadratic scanning");
 assert(core.includes('data-xiv="queue-list"') && core.includes("jumpToGalleryQueueIndex"), "gallery queue list navigation is missing");
-assert(core.includes('data-xiv="link-grabber"') && core.includes("collectPageDownloadLinks"), "magnet/ed2k link grabber is missing");
-assert(!core.includes("xiv-lightbox-link-grabber"), "link grabber should not appear in the lightbox");
-assert(core.includes("saveCd2Links") && core.includes("playCd2Link") && core.includes('data-link-action="save-all"'), "direct CD2/115 actions are missing");
-assert(core.includes('data-cd2-setting="apiToken"') && core.includes("GetDownloadUrlPath"), "CloudDrive2 direct settings or playback URL support is missing");
-assert(core.includes('data-cd2-setting="playMode"') && core.includes("resolveCd2PlaybackTarget") && core.includes("localFileUrl"), "CloudDrive2 stream/local playback selection is missing");
-assert(!core.includes("播放等待（分钟）"), "obsolete visible playback-wait setting is still present");
-assert(!core.includes("cd2-magnet-request") && !core.includes("115 Magnet Play"), "legacy companion extension bridge is still present");
 assert(core.includes("__flowLensHandleLightboxZoomWheel = lightboxWheelZoom"), "lightbox wheel zoom handler is not exposed");
 assert(core.includes("xiv-lightbox-zoom") && core.includes("syncLightboxZoomButton"), "lightbox zoom control is missing");
 assert(!core.includes("state.lightbox.innerHTML ="), "lightbox still destroys and rebuilds its controls during media switches");
 assert(core.includes("pornpicsGalleryInfo") && core.includes("galleryQueueDedupeKey") && core.includes("galleryQueueCoverFromImage"), "PornPics locale dedupe or queue previews are missing");
 
 const compactSettings = await text("src/patches/settings-compact.js");
-assert(compactSettings.includes('data-settings-group="${key}"') && compactSettings.includes("显示与播放") && compactSettings.includes("磁力与转存") && compactSettings.includes("过滤与诊断"), "collapsible settings modules are missing");
+assert(compactSettings.includes('data-settings-group="${key}"') && compactSettings.includes("显示与播放") && !compactSettings.includes("磁力与转存") && compactSettings.includes("过滤与诊断"), "collapsible settings modules are missing");
 
 const optimizer = await text("src/core/optimizer.js");
 assert(optimizer.includes('function animateLightboxMedia() { lastSwitchDirection = "fade"; }'), "lightbox flash animation is still active");

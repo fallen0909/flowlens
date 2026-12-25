@@ -104,7 +104,7 @@ function apiContext(overrides={}){
   const c=install({state,document,location,URL,Date,AbortController,DOMException,setTimeout,clearTimeout,encodeURIComponent,normalizedPageUrl,readStoredGalleryQueue:()=>stale,
     samePageUrl:(a,b)=>a===b,isQueueCandidateUrl:()=>true,isSelfieGalleryQueueUrl:()=>false,GENERIC_X810114_RE:/^https:\/\/x\.810114\.xyz/,isGenericX810114Page:()=>true,
     BLOCKED_PROMO_TEXT_RE:vm.runInNewContext(core.match(/  const BLOCKED_PROMO_TEXT_RE = ([^\n]+);/)[1]),MEDIA_EXT:vm.runInNewContext(core.match(/  const MEDIA_EXT = ([^\n]+);/)[1]),
-    normalizeX810114VideoUrl:url=>url,x810114PosterUrl:()=>'',addImage(url){state.images.push(url);return true;},renderImages(){},updateStatus(text){state.statusText=text;},
+    isVideoUrl:url=>url.includes('.mp4'),normalizeX810114ImageUrl:url=>url,normalizeX810114VideoUrl:url=>url,x810114PosterUrl:()=>'',addImage(url){state.images.push(url);return true;},renderImages(){},updateStatus(text){state.statusText=text;},
     fetch:async(url,options)=>{calls.push(url);if(failNext)throw Error('offline');if(live)return liveFetch(url,options);const name=decodeURIComponent(url.match(/\/users\/([^/]+)\/timeline/)[1]);return{ok:true,json:async()=>profile(name,name==='zhaozhaoQwQo'?45:247)};},
     fetchTextViaBackground:async()=>({ok:false,error:'offline'}),fetchHtml(){throw Error('React HTML shell must not be used as the group data');},
     DOMParser:class{parseFromString(html){return parseHTML(html).document;}},history:{pushState(_,__,url){location.href=url;}},

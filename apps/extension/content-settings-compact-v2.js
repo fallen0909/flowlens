@@ -7,7 +7,6 @@
 
   const icons = {
     display: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>',
-    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4-1.8A4.8 4.8 0 0 0 7 18Z"/><path d="m9 14 3 3 3-3M12 10v7"/></svg>',
     bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-4-6 4Z"/></svg>',
     advanced: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'
   };
@@ -170,45 +169,6 @@
     }
     #xiv-root .xiv-settings-group .xiv-setting-row strong,
     #xiv-root .xiv-settings-group .xiv-setting-row b { min-width: 48px !important; font-size: 14px !important; text-align: center !important; }
-    #xiv-root .xiv-settings-group[data-settings-group="cloud"] .xiv-settings-group-body { padding: 12px !important; }
-    #xiv-root .xiv-settings-group .xiv-cd2-settings {
-      margin: 0 !important;
-      padding: 0 !important;
-      border: 0 !important;
-      border-radius: 0 !important;
-      background: transparent !important;
-    }
-    #xiv-root .xiv-settings-group .xiv-cd2-settings-head { display: none !important; }
-    #xiv-root .xiv-settings-group .xiv-cd2-play-modes { margin: 0 0 12px !important; gap: 8px !important; }
-    #xiv-root .xiv-settings-group .xiv-cd2-play-mode-card {
-      min-height: 64px !important;
-      border-color: var(--fl-line) !important;
-      border-radius: 12px !important;
-      background: var(--fl-soft) !important;
-    }
-    #xiv-root .xiv-settings-group .xiv-cd2-play-mode input:checked + .xiv-cd2-play-mode-card {
-      border-color: var(--fl-accent) !important;
-      background: rgba(49,91,216,.08) !important;
-      box-shadow: inset 0 0 0 1px var(--fl-accent) !important;
-    }
-    #xiv-root .xiv-settings-group .xiv-cd2-field { color: var(--fl-muted) !important; font-size: 10px !important; font-weight: 750 !important; }
-    #xiv-root .xiv-settings-group .xiv-cd2-field input {
-      height: 39px !important;
-      border-color: var(--fl-line) !important;
-      border-radius: 10px !important;
-      background: var(--fl-soft) !important;
-      color: var(--fl-ink) !important;
-      font-size: 11px !important;
-    }
-    #xiv-root .xiv-settings-group .xiv-cd2-field small { margin: 2px 0 0 !important; color: var(--fl-muted) !important; font-size: 9px !important; }
-    #xiv-root .xiv-settings-group .xiv-cd2-controls button {
-      min-height: 34px !important;
-      border-radius: 10px !important;
-      background: var(--fl-soft) !important;
-      color: var(--fl-ink) !important;
-      font-size: 11px !important;
-    }
-    #xiv-root .xiv-settings-group .xiv-cd2-controls [data-cd2-action="save"] { background: var(--fl-accent) !important; color: #fff !important; }
     #xiv-root .xiv-settings-group .fl-page-bookmark-settings {
       margin: 0 !important;
       padding: 12px 0 0 !important;
@@ -287,7 +247,6 @@
         max-height: min(78vh, calc(100vh - 74px - env(safe-area-inset-bottom, 0px))) !important;
         padding: 14px !important;
       }
-      #xiv-root .xiv-cd2-play-modes { grid-template-columns: 1fr !important; }
       #xiv-root .xiv-fl-shortcuts-mini { grid-template-columns: 1fr !important; }
     }
   `;
@@ -341,7 +300,7 @@
         <span><kbd>G</kbd>开关图片流</span><span><kbd>Esc</kbd>退出/关闭</span>
         <span><kbd>1/2/3</kbd>全部/图/视频</span><span><kbd>V</kbd>循环筛选</span>
         <span><kbd>A</kbd>自动滚动</span><span><kbd>P</kbd>大图自动切换</span>
-        <span><kbd>M</kbd>抓取磁力/ED2K</span><span><kbd>←/→</kbd>上一组/下一组</span>
+        <span><kbd>←/→</kbd>上一组/下一组</span>
         <span><kbd>S</kbd>选择模式</span><span><kbd>Shift+D</kbd>下载已选</span>
       </div>`;
     return node;
@@ -355,16 +314,13 @@
     panel.querySelectorAll(".xiv-fl-speed-row").forEach((node) => node.remove());
 
     const display = ensureGroup(panel, "display", "显示与播放", "入口、布局、筛选和连播速度");
-    const cloud = ensureGroup(panel, "cloud", "磁力与转存", "CloudDrive2、115 和播放方式");
     const bookmark = ensureGroup(panel, "bookmark", "页面收藏", "收藏当前页面和查看收藏列表");
     const advanced = ensureGroup(panel, "advanced", "过滤与诊断", "广告过滤、站点状态和快捷键");
     const displayBody = display.querySelector(".xiv-settings-group-body");
-    const cloudBody = cloud.querySelector(".xiv-settings-group-body");
     const bookmarkBody = bookmark.querySelector(".xiv-settings-group-body");
     const advancedBody = advanced.querySelector(".xiv-settings-group-body");
 
     panel.querySelectorAll(":scope > .xiv-setting-row").forEach((row) => displayBody.appendChild(row));
-    panel.querySelectorAll(":scope > .xiv-cd2-settings").forEach((section) => cloudBody.appendChild(section));
     panel.querySelectorAll(":scope > .fl-page-bookmark-settings").forEach((section) => bookmarkBody.appendChild(section));
     panel.querySelectorAll(":scope > .fl-mf-section, :scope > .fl-site-adapter-section").forEach((section) => advancedBody.appendChild(section));
     let zoomNote = displayBody.querySelector(".xiv-settings-note");
@@ -384,14 +340,12 @@
       if (node.matches("small") || node.matches("details")) advancedBody.appendChild(node);
     });
 
-    const desiredGroups = [display, cloud, bookmark, advanced];
+    const desiredGroups = [display, bookmark, advanced];
     const currentGroups = [...panel.querySelectorAll(":scope > .xiv-settings-group")];
     if (desiredGroups.some((group, index) => currentGroups[index] !== group)) {
       desiredGroups.forEach((group) => panel.appendChild(group));
     }
-    const cloudHidden = !cloudBody.querySelector(".xiv-cd2-settings");
     const bookmarkHidden = !bookmarkBody.querySelector(".fl-page-bookmark-settings");
-    if (cloud.hidden !== cloudHidden) cloud.hidden = cloudHidden;
     if (bookmark.hidden !== bookmarkHidden) bookmark.hidden = bookmarkHidden;
   }
 

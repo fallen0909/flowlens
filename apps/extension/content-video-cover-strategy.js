@@ -1,4 +1,6 @@
 (() => {
+  // These feeds already pair each video with its own poster in the core.
+  if (["x.810114.xyz", "flj-park.com"].includes(location.hostname)) return;
   if (window.__flowLensVideoCoverStrategyPatch) return;
   window.__flowLensVideoCoverStrategyPatch = true;
 

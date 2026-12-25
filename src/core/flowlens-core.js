@@ -10,7 +10,6 @@
 // @grant        GM_download
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @grant        GM_openInTab
 // @connect      *
 // ==/UserScript==
 
@@ -218,8 +217,6 @@
     galleryQueueTitles: new Map(),
     galleryQueueCovers: new Map(),
     galleryQueuePanel: null,
-    linkGrabberPanel: null,
-    grabbedDownloadLinks: [],
     x810114RecentQueue: [],
     x810114ActiveSidebarQueue: []
   };
@@ -610,65 +607,6 @@
     .xiv-queue-arrow { opacity: .5; font-size: 18px; }
     .xiv-queue-empty { padding: 28px 16px; color: rgba(255,255,255,.58); text-align: center; font: 700 13px/1.5 system-ui, sans-serif; }
     #xiv-root[data-theme="light"] .xiv-queue-empty { color: rgba(0,0,0,.5); }
-    .xiv-link-panel { width: min(560px, calc(100vw - 24px)); padding: 0; overflow: hidden; border-radius: 18px; }
-    .xiv-link-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 15px 10px; border-bottom: 1px solid rgba(127,127,127,.18); }
-    .xiv-link-head h3 { margin: 0; font-size: 16px; }
-    .xiv-link-count { color: rgba(127,127,127,.76); font: 800 12px/1 system-ui, sans-serif; }
-    .xiv-link-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 10px; border-bottom: 1px solid rgba(127,127,127,.14); }
-    .xiv-link-actions button, .xiv-link-row-actions button { border: 0; border-radius: 9px; background: rgba(127,127,127,.13); color: inherit; cursor: pointer; font: 800 11px/1 system-ui, sans-serif; }
-    .xiv-link-actions button { min-height: 32px; padding: 0 11px; }
-    .xiv-link-actions [data-link-action="save-all"] { background: #315bd8; color: #fff; }
-    .xiv-link-bridge-status { padding: 0 12px 9px; border-bottom: 1px solid rgba(127,127,127,.14); color: rgba(127,127,127,.8); font: 700 11px/1.3 system-ui, sans-serif; }
-    .xiv-link-bridge-status[data-ready="true"] { color: #2d9b67; }
-    .xiv-link-bridge-status[data-error="true"] { color: #d45555; }
-    .xiv-cd2-settings {
-      margin-top: 12px; padding: 12px; border: 1px solid rgba(127,127,127,.2); border-radius: 14px;
-      background: linear-gradient(145deg, rgba(49,91,216,.09), rgba(127,127,127,.04));
-    }
-    .xiv-cd2-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-    .xiv-cd2-settings-head strong { font: 900 13px/1.2 system-ui, sans-serif; }
-    .xiv-cd2-settings-head span { color: #6388ff; font: 850 10px/1 system-ui, sans-serif; letter-spacing: .04em; }
-    #xiv-root[data-theme="light"] .xiv-cd2-settings-head span { color: #315bd8; }
-    .xiv-cd2-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-    .xiv-cd2-field { display: grid; gap: 5px; min-width: 0; color: rgba(127,127,127,.92); font: 750 10px/1.2 system-ui, sans-serif; }
-    .xiv-cd2-field[data-wide="true"] { grid-column: 1 / -1; }
-    .xiv-cd2-field input {
-      box-sizing: border-box; width: 100%; height: 36px; padding: 0 10px; border: 1px solid rgba(127,127,127,.24);
-      border-radius: 9px; outline: none; background: rgba(15,16,19,.46); color: inherit; font: 700 11px/1 ui-monospace, Consolas, monospace;
-    }
-    #xiv-root[data-theme="light"] .xiv-cd2-field input { background: rgba(255,255,255,.82); }
-    .xiv-cd2-field input:focus { border-color: #5275df; box-shadow: 0 0 0 3px rgba(49,91,216,.13); }
-    .xiv-cd2-play-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 0 10px; }
-    .xiv-cd2-play-mode { position: relative; min-width: 0; cursor: pointer; }
-    .xiv-cd2-play-mode input { position: absolute; opacity: 0; pointer-events: none; }
-    .xiv-cd2-play-mode-card { display: grid; grid-template-columns: 32px minmax(0,1fr); align-items: center; gap: 8px; min-height: 58px; padding: 8px 10px; border: 1px solid rgba(127,127,127,.22); border-radius: 11px; background: rgba(127,127,127,.06); }
-    .xiv-cd2-play-mode input:checked + .xiv-cd2-play-mode-card { border-color: #315bd8; background: rgba(49,91,216,.1); box-shadow: inset 0 0 0 1px #315bd8; }
-    .xiv-cd2-play-mode-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: rgba(49,91,216,.14); color: #6388ff; font-size: 14px; }
-    .xiv-cd2-play-mode-copy strong, .xiv-cd2-play-mode-copy small { display: block; }
-    .xiv-cd2-play-mode-copy strong { font: 850 11px/1.2 system-ui, sans-serif; }
-    .xiv-cd2-play-mode-copy small { margin: 3px 0 0; color: rgba(127,127,127,.8); font: 650 9px/1.25 system-ui, sans-serif; }
-    .xiv-cd2-field[data-cd2-local-row][hidden] { display: none !important; }
-    .xiv-cd2-controls { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
-    .xiv-cd2-controls button { min-height: 32px; padding: 0 11px; border: 0; border-radius: 9px; background: rgba(127,127,127,.14); color: inherit; cursor: pointer; font: 850 11px/1 system-ui, sans-serif; }
-    .xiv-cd2-controls [data-cd2-action="save"] { background: #315bd8; color: #fff; }
-    .xiv-cd2-settings-status { min-height: 15px; margin-top: 8px; color: rgba(127,127,127,.78); font: 700 10px/1.45 system-ui, sans-serif; }
-    .xiv-cd2-settings-status[data-state="ready"] { color: #2d9b67; }
-    .xiv-cd2-settings-status[data-state="error"] { color: #d45555; }
-    @media (max-width: 520px) { .xiv-cd2-grid { grid-template-columns: 1fr; } .xiv-cd2-field[data-wide="true"] { grid-column: auto; } .xiv-cd2-play-modes { grid-template-columns: 1fr; } }
-    .xiv-link-list { max-height: min(58vh, 470px); overflow: auto; padding: 7px; overscroll-behavior: contain; }
-    .xiv-link-row { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; align-items: center; gap: 9px; min-height: 58px; padding: 7px 8px; border-radius: 11px; }
-    .xiv-link-row:hover { background: rgba(127,127,127,.09); }
-    .xiv-link-type { display: grid; place-items: center; min-height: 24px; border-radius: 7px; background: rgba(56,112,255,.14); color: #6388ff; font: 900 9px/1 system-ui, sans-serif; letter-spacing: .04em; }
-    #xiv-root[data-theme="light"] .xiv-link-type { color: #315bd8; }
-    .xiv-link-row-actions { display: flex; align-items: center; gap: 5px; }
-    .xiv-link-row-actions button { min-width: 42px; height: 30px; padding: 0 8px; }
-    .xiv-link-row-actions [data-link-row-action="play"] { background: rgba(49,91,216,.18); color: #6f91ff; }
-    #xiv-root[data-theme="light"] .xiv-link-row-actions [data-link-row-action="play"] { color: #315bd8; }
-    .xiv-link-row-actions button:hover, .xiv-link-actions button:hover { background: rgba(90,120,220,.2); }
-    .xiv-link-copy-text { min-width: 0; }
-    .xiv-link-name, .xiv-link-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .xiv-link-name { font: 800 12px/1.3 system-ui, sans-serif; }
-    .xiv-link-value { margin-top: 4px; color: rgba(127,127,127,.76); font: 600 10px/1.2 ui-monospace, Consolas, monospace; }
     .xiv-diagnostics pre {
       max-height: 48vh; overflow: auto; margin: 8px 0 0; white-space: pre-wrap;
       font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -794,7 +732,6 @@
     prevSet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6 9 12l6 6"/><path d="M20 6 14 12l6 6"/><path d="M4 5v14"/></svg>',
     nextSet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/><path d="M4 6l6 6-6 6"/><path d="M20 5v14"/></svg>',
     queueList: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m6 15 3.1-3.2a1.4 1.4 0 0 1 2 0L14 15"/><circle cx="13.5" cy="10" r="1"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/></svg>',
-    magnet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4M6 4h4M14 4h4"/></svg>',
     slow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M8 8l-4 4 4 4"/></svg>',
     fast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M16 8l4 4-4 4"/></svg>',
     top: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v10"/></svg>',
@@ -1011,13 +948,18 @@
       }
     }
 
+    // Prefer the site's sidebar before inspecting the entire React tree.
+    for (const rail of doc.querySelectorAll?.("aside, .border-l, [class~='w-1/4']") || []) {
+      if (rail.closest?.("#xiv-root, footer") || !rail.textContent.includes("@")) continue;
+      scan(rail);
+      if (found.length) return found;
+    }
     const win = doc.defaultView || window;
     const viewportWidth = Number(win?.innerWidth || 0);
     const candidates = Array.from(doc.querySelectorAll?.("aside, section, div") || [])
       .map((el) => {
         if (el.closest?.("#xiv-root, footer")) return null;
-        const text = el.innerText || el.textContent || "";
-        const names = namesFrom(text);
+        const names = namesFrom(el.textContent || "");
         if (names.length < 2) return null;
         const cls = String(el.className || "");
         let rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -1025,7 +967,7 @@
         const rightRail = viewportWidth ? rect.x > viewportWidth * 0.55 && rect.width > 120 : false;
         const railClass = /(?:\bw-1\/4\b|border-l|right-0|max-w-sm|overflow-auto|bg-white)/i.test(cls);
         const cardCount = Array.from(el.querySelectorAll?.("*") || [])
-          .filter((node) => namesFrom(node.innerText || node.textContent || "").length === 1 && /(?:hover:cursor-pointer|cursor-pointer|rounded|shadow|items-center|bg-gray)/i.test(String(node.className || "")))
+          .filter((node) => namesFrom(node.textContent || "").length === 1 && /(?:hover:cursor-pointer|cursor-pointer|rounded|shadow|items-center|bg-gray)/i.test(String(node.className || "")))
           .length;
         const score = names.length * 10 + cardCount * 40 + (rightRail ? 1000 : 0) + (railClass ? 300 : 0) - Math.max(0, el.children.length - 80);
         return { el, score, names };
@@ -1038,7 +980,7 @@
     return found;
   }
 
-  function collectGalleryQueueFromDocument(doc = document, base = location.href) {
+  function collectGalleryQueueFromDocument(doc = document, base = location.href, sidebar = null) {
     const queue = [];
     const seen = new Set();
 
@@ -1054,7 +996,7 @@
     }
 
     if (/^https?:\/\/x\.810114\.xyz(?:\/|$)/i.test(base)) {
-      const sidebarQueue = collectX810114SidebarProfileQueue(doc);
+      const sidebarQueue = sidebar ?? collectX810114SidebarProfileQueue(doc);
       if (sidebarQueue.length) {
         sidebarQueue.forEach(remember);
         return queue;
@@ -1254,7 +1196,8 @@
     if (state.galleryDocument && doc !== state.galleryDocument && sameGalleryPage(base, activeGalleryQueueUrl()) && !samePageUrl(base, activeGalleryQueueUrl())) return;
     rememberGalleryQueueTitles(doc, base);
     const stored = readStoredGalleryQueue();
-    const discovered = collectGalleryQueueFromDocument(doc, base);
+    const rail = isX810114Url(base) ? collectX810114SidebarProfileQueue(doc) : null;
+    const discovered = collectGalleryQueueFromDocument(doc, base, rail);
     const current = isX810114Url(base) ? normalizedPageUrl(location.href) : activeGalleryQueueUrl();
     const merged = [];
     const seen = new Set();
@@ -1270,7 +1213,7 @@
     }
 
     if (isX810114Url(base) || isX810114Url(current)) {
-      const sidebar = collectX810114SidebarProfileQueue(doc).map(normalizedPageUrl).filter(isQueueCandidateUrl);
+      const sidebar = (rail ?? collectX810114SidebarProfileQueue(doc)).map(normalizedPageUrl).filter(isQueueCandidateUrl);
       const docBase = normalizedPageUrl(doc?.documentElement?.dataset?.xivBase || base);
       if (sidebar.length && samePageUrl(docBase, activeGalleryQueueUrl())) {
         state.x810114ActiveSidebarQueue = sidebar;
@@ -1313,7 +1256,8 @@
     const visibleBase = state.galleryDocumentUrl || location.href;
     rememberGalleryQueueTitles(visibleDocument, visibleBase);
     const current = isX810114Url(visibleBase) ? normalizedPageUrl(location.href) : activeGalleryQueueUrl();
-    const discovered = collectGalleryQueueFromDocument(visibleDocument, visibleBase);
+    const rail = isX810114Url(visibleBase) ? collectX810114SidebarProfileQueue(visibleDocument) : null;
+    const discovered = collectGalleryQueueFromDocument(visibleDocument, visibleBase, rail);
     const stored = readStoredGalleryQueue();
     const merged = [];
     const seen = new Set();
@@ -1329,7 +1273,7 @@
     }
 
     if (isX810114Url(visibleBase) || isX810114Url(current)) {
-      const sidebar = collectX810114SidebarProfileQueue(visibleDocument).map(normalizedPageUrl).filter(isQueueCandidateUrl);
+      const sidebar = (rail ?? collectX810114SidebarProfileQueue(visibleDocument)).map(normalizedPageUrl).filter(isQueueCandidateUrl);
       const docBase = normalizedPageUrl(visibleDocument.documentElement?.dataset?.xivBase || visibleBase);
       if (sidebar.length && samePageUrl(docBase, activeGalleryQueueUrl())) {
         state.x810114ActiveSidebarQueue = sidebar;
@@ -1663,697 +1607,6 @@
       return;
     }
     return switchGalleryTarget(target, `正在加载第 ${Number(index) + 1} 组`);
-  }
-
-  function decodeCapturedLink(value) {
-    const textarea = document.createElement("textarea");
-    textarea.innerHTML = String(value || "");
-    return textarea.value.replace(/&amp;/gi, "&").trim();
-  }
-
-  function capturedLinkName(item) {
-    try {
-      if (item.type === "MAGNET") {
-        const name = new URL(item.url).searchParams.get("dn");
-        if (name) return decodeURIComponent(name.replace(/\+/g, " "));
-        const hash = new URL(item.url).searchParams.get("xt") || "";
-        return hash.replace(/^urn:btih:/i, "") || "磁力链接";
-      }
-      const parts = item.url.split("|");
-      return decodeURIComponent(parts[2] || "ED2K 链接");
-    } catch {
-      return item.type === "MAGNET" ? "磁力链接" : "ED2K 链接";
-    }
-  }
-
-  const CD2_CONFIG_KEY = "flowlens-cd2-direct-v1";
-  const CD2_SERVICE = "clouddrive.CloudDriveFileSrv";
-  const CD2_DEFAULT_CONFIG = Object.freeze({
-    baseUrl: "http://localhost:19798",
-    cloudPath: "/115/云下载/临时播放",
-    apiToken: "",
-    playMode: "stream",
-    localMountPath: "E:\\云下载\\临时播放"
-  });
-  const cd2TextEncoder = new TextEncoder();
-  const cd2TextDecoder = new TextDecoder();
-  let cd2SessionConfig = { ...CD2_DEFAULT_CONFIG };
-
-  function setCd2BridgeStatus(text, stateName = "") {
-    const node = state.linkGrabberPanel?.querySelector?.(".xiv-link-bridge-status");
-    if (!node) return;
-    node.textContent = text;
-    node.dataset.ready = stateName === "ready" ? "true" : "false";
-    node.dataset.error = stateName === "error" ? "true" : "false";
-  }
-
-  function cd2Concat(...parts) {
-    const length = parts.reduce((total, part) => total + part.length, 0);
-    const output = new Uint8Array(length);
-    let offset = 0;
-    parts.forEach((part) => { output.set(part, offset); offset += part.length; });
-    return output;
-  }
-
-  function cd2Varint(value) {
-    let next = BigInt(value);
-    const bytes = [];
-    while (next >= 0x80n) {
-      bytes.push(Number((next & 0x7fn) | 0x80n));
-      next >>= 7n;
-    }
-    bytes.push(Number(next));
-    return Uint8Array.from(bytes);
-  }
-
-  function cd2StringField(number, value) {
-    const data = cd2TextEncoder.encode(String(value));
-    return cd2Concat(cd2Varint((number << 3) | 2), cd2Varint(data.length), data);
-  }
-
-  function cd2VarintField(number, value) {
-    return cd2Concat(cd2Varint(number << 3), cd2Varint(value));
-  }
-
-  function cd2Message(fields) {
-    return cd2Concat(...fields.filter(Boolean));
-  }
-
-  function cd2ReadVarint(bytes, cursor) {
-    let value = 0n;
-    let shift = 0n;
-    while (cursor.index < bytes.length) {
-      const byte = bytes[cursor.index++];
-      value |= BigInt(byte & 0x7f) << shift;
-      if ((byte & 0x80) === 0) return value;
-      shift += 7n;
-    }
-    throw new Error("CloudDrive2 返回了损坏的数据。");
-  }
-
-  function cd2ParseProto(bytes) {
-    const fields = new Map();
-    const cursor = { index: 0 };
-    const remember = (field, entry) => {
-      if (!fields.has(field)) fields.set(field, []);
-      fields.get(field).push(entry);
-    };
-    while (cursor.index < bytes.length) {
-      const tag = Number(cd2ReadVarint(bytes, cursor));
-      const field = tag >> 3;
-      const wire = tag & 7;
-      if (wire === 0) {
-        remember(field, { wire, varint: cd2ReadVarint(bytes, cursor) });
-      } else if (wire === 2) {
-        const length = Number(cd2ReadVarint(bytes, cursor));
-        const data = bytes.slice(cursor.index, cursor.index + length);
-        cursor.index += length;
-        remember(field, { wire, bytes: data, string: cd2TextDecoder.decode(data) });
-      } else if (wire === 1) {
-        cursor.index += 8;
-      } else if (wire === 5) {
-        cursor.index += 4;
-      } else {
-        throw new Error(`CloudDrive2 返回了不支持的字段类型 ${wire}。`);
-      }
-    }
-    return fields;
-  }
-
-  function cd2ParseFrames(value) {
-    const bytes = value instanceof Uint8Array ? value : new Uint8Array(value || 0);
-    const messages = [];
-    const trailers = {};
-    let offset = 0;
-    while (offset + 5 <= bytes.length) {
-      const flags = bytes[offset];
-      const length = new DataView(bytes.buffer, bytes.byteOffset + offset + 1, 4).getUint32(0, false);
-      const start = offset + 5;
-      const end = start + length;
-      if (end > bytes.length) break;
-      const data = bytes.slice(start, end);
-      if ((flags & 0x80) === 0x80) {
-        cd2TextDecoder.decode(data).split(/\r?\n/).forEach((line) => {
-          const index = line.indexOf(":");
-          if (index < 1) return;
-          const key = line.slice(0, index).toLowerCase();
-          const raw = line.slice(index + 1).trim();
-          try { trailers[key] = decodeURIComponent(raw); } catch { trailers[key] = raw; }
-        });
-      } else {
-        messages.push(data);
-      }
-      offset = end;
-    }
-    return { messages, trailers };
-  }
-
-  function normalizeCd2Config(value = {}) {
-    const baseUrl = String(value.baseUrl || CD2_DEFAULT_CONFIG.baseUrl).trim().replace(/\/+$/, "");
-    const rawPath = String(value.cloudPath || CD2_DEFAULT_CONFIG.cloudPath).trim().replace(/\\/g, "/");
-    const cloudPath = `${rawPath.startsWith("/") ? "" : "/"}${rawPath}`.replace(/\/+$/, "") || "/";
-    return {
-      baseUrl,
-      cloudPath,
-      apiToken: String(value.apiToken || "").trim().replace(/^Bearer\s+/i, ""),
-      playMode: value.playMode === "local" ? "local" : "stream",
-      localMountPath: String(value.localMountPath || CD2_DEFAULT_CONFIG.localMountPath).trim().replace(/[\\/]+$/, "")
-    };
-  }
-
-  async function readCd2Config() {
-    let stored = null;
-    try {
-      if (typeof GM_getValue === "function") stored = await GM_getValue(CD2_CONFIG_KEY, null);
-    } catch {}
-    if (!stored) {
-      try {
-        if (typeof chrome !== "undefined" && chrome.storage?.local) {
-          const result = await chrome.storage.local.get(CD2_CONFIG_KEY);
-          stored = result?.[CD2_CONFIG_KEY];
-        }
-      } catch {}
-    }
-    if (typeof stored === "string") {
-      try { stored = JSON.parse(stored); } catch { stored = null; }
-    }
-    cd2SessionConfig = normalizeCd2Config(stored || cd2SessionConfig);
-    return { ...cd2SessionConfig };
-  }
-
-  async function writeCd2Config(value) {
-    cd2SessionConfig = normalizeCd2Config(value);
-    let stored = false;
-    try {
-      if (typeof GM_setValue === "function") {
-        await GM_setValue(CD2_CONFIG_KEY, JSON.stringify(cd2SessionConfig));
-        stored = true;
-      }
-    } catch {}
-    if (!stored) {
-      try {
-        if (typeof chrome !== "undefined" && chrome.storage?.local) {
-          await chrome.storage.local.set({ [CD2_CONFIG_KEY]: cd2SessionConfig });
-          stored = true;
-        }
-      } catch {}
-    }
-    return { ...cd2SessionConfig };
-  }
-
-  function cd2RequestArrayBuffer(url, headers, body) {
-    if (typeof GM_xmlhttpRequest === "function") {
-      return new Promise((resolve, reject) => {
-        GM_xmlhttpRequest({
-          method: "POST",
-          url,
-          headers,
-          data: body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
-          responseType: "arraybuffer",
-          timeout: 30000,
-          onload: (response) => resolve({
-            status: response.status,
-            body: response.response || new ArrayBuffer(0),
-            responseHeaders: String(response.responseHeaders || "")
-          }),
-          ontimeout: () => reject(new Error("连接 CloudDrive2 超时。")),
-          onerror: () => reject(new Error("无法连接 CloudDrive2，请确认服务已启动。"))
-        });
-      });
-    }
-    return fetch(url, { method: "POST", headers, body }).then(async (response) => {
-      const responseHeaders = [...response.headers.entries()].map(([key, value]) => `${key}: ${value}`).join("\n");
-      return { status: response.status, body: await response.arrayBuffer(), responseHeaders };
-    });
-  }
-
-  function cd2ResponseHeader(headers, name) {
-    const match = String(headers || "").match(new RegExp(`^${name}:\\s*(.+)$`, "im"));
-    return match?.[1]?.trim() || "";
-  }
-
-  async function cd2Grpc(method, payload, config, { stream = false } = {}) {
-    if (!/^https?:\/\//i.test(config.baseUrl)) throw new Error("CloudDrive2 地址必须以 http:// 或 https:// 开头。");
-    if (!config.apiToken) throw new Error("请先在瀑光设置里填写 CloudDrive2 API Token。");
-    const frame = new Uint8Array(payload.length + 5);
-    new DataView(frame.buffer).setUint32(1, payload.length, false);
-    frame.set(payload, 5);
-    const headers = {
-      "content-type": "application/grpc-web+proto",
-      "x-grpc-web": "1",
-      authorization: `Bearer ${config.apiToken}`
-    };
-    const response = await cd2RequestArrayBuffer(`${config.baseUrl}/${CD2_SERVICE}/${method}`, headers, frame);
-    const parsed = cd2ParseFrames(response.body);
-    const grpcStatus = parsed.trailers["grpc-status"] || cd2ResponseHeader(response.responseHeaders, "grpc-status");
-    if (response.status < 200 || response.status >= 300 || (grpcStatus && grpcStatus !== "0")) {
-      const rawMessage = parsed.trailers["grpc-message"] || cd2ResponseHeader(response.responseHeaders, "grpc-message");
-      let message = rawMessage;
-      try { message = decodeURIComponent(rawMessage); } catch {}
-      message ||= `${method} 请求失败（HTTP ${response.status} / gRPC ${grpcStatus || "未知"}）`;
-      if (grpcStatus === "16") throw new Error("CloudDrive2 API Token 无效或已过期。");
-      throw new Error(message);
-    }
-    return stream ? parsed.messages : (parsed.messages[0] || new Uint8Array());
-  }
-
-  function parseCd2File(bytes) {
-    const fields = cd2ParseProto(bytes);
-    const text = (field) => fields.get(field)?.[0]?.string || "";
-    const number = (field) => Number(fields.get(field)?.[0]?.varint || 0n);
-    return {
-      id: text(1),
-      name: text(2),
-      fullPathName: text(3),
-      size: number(4),
-      fileType: number(5),
-      isDirectory: number(30) === 1 || number(5) === 0
-    };
-  }
-
-  function parseCd2FileReplies(messages) {
-    const files = [];
-    messages.forEach((message) => {
-      const fields = cd2ParseProto(message);
-      (fields.get(1) || []).forEach((entry) => {
-        if (entry.bytes) files.push(parseCd2File(entry.bytes));
-      });
-    });
-    return files.filter((file) => file.fullPathName || file.name);
-  }
-
-  async function getCd2SubFiles(config, path, forceRefresh = false) {
-    const payload = cd2Message([cd2StringField(1, path), forceRefresh ? cd2VarintField(2, 1) : null]);
-    return parseCd2FileReplies(await cd2Grpc("GetSubFiles", payload, config, { stream: true }));
-  }
-
-  async function searchCd2Files(config, searchFor) {
-    const payload = cd2Message([
-      cd2StringField(1, config.cloudPath),
-      cd2StringField(2, searchFor),
-      cd2VarintField(4, 1)
-    ]);
-    return parseCd2FileReplies(await cd2Grpc("GetSearchResults", payload, config, { stream: true }));
-  }
-
-  function parseCd2FileOperation(bytes) {
-    const fields = cd2ParseProto(bytes);
-    return {
-      success: Number(fields.get(1)?.[0]?.varint || 0n) === 1,
-      error: fields.get(2)?.[0]?.string || ""
-    };
-  }
-
-  function parseCd2Offline(bytes) {
-    const fields = cd2ParseProto(bytes);
-    const text = (field) => fields.get(field)?.[0]?.string || "";
-    const number = (field) => Number(fields.get(field)?.[0]?.varint || 0n);
-    return { name: text(1), size: number(2), url: text(3), status: number(4), infoHash: text(5), fileId: text(6), parentId: text(8) };
-  }
-
-  async function listCd2Offline(config) {
-    const response = await cd2Grpc("ListOfflineFilesByPath", cd2StringField(1, config.cloudPath), config);
-    const fields = cd2ParseProto(response);
-    return (fields.get(1) || []).map((entry) => parseCd2Offline(entry.bytes)).filter(Boolean);
-  }
-
-  function downloadLinkHash(link) {
-    if (/^magnet:/i.test(link)) {
-      try { return new URL(link).searchParams.get("xt")?.replace(/^urn:btih:/i, "") || ""; } catch { return ""; }
-    }
-    return String(link).split("|")[4] || "";
-  }
-
-  function downloadLinkName(link) {
-    if (/^magnet:/i.test(link)) {
-      try { return new URL(link).searchParams.get("dn") || ""; } catch { return ""; }
-    }
-    const raw = String(link).split("|")[2] || "";
-    try { return decodeURIComponent(raw); } catch { return raw; }
-  }
-
-  async function ensureCd2Folder(config) {
-    const parts = config.cloudPath.split("/").filter(Boolean);
-    if (parts.length < 2) return;
-    let parent = `/${parts[0]}`;
-    for (let index = 1; index < parts.length; index += 1) {
-      const name = parts[index];
-      try {
-        await cd2Grpc("FindFileByPath", cd2Message([cd2StringField(1, parent), cd2StringField(2, name)]), config);
-      } catch (error) {
-        if (/token|鉴权|连接|超时/i.test(String(error?.message || error))) throw error;
-        const result = await cd2Grpc("CreateFolder", cd2Message([cd2StringField(1, parent), cd2StringField(2, name)]), config);
-        const outer = cd2ParseProto(result);
-        const operation = outer.get(2)?.[0]?.bytes ? parseCd2FileOperation(outer.get(2)[0].bytes) : { success: true };
-        if (!operation.success && !/exist|存在/i.test(operation.error)) throw new Error(operation.error || `无法创建 ${parent}/${name}`);
-      }
-      parent = `${parent}/${name}`;
-    }
-  }
-
-  async function addCd2Offline(config, link) {
-    const response = await cd2Grpc("AddOfflineFiles", cd2Message([
-      cd2StringField(1, link),
-      cd2StringField(2, config.cloudPath),
-      cd2VarintField(3, 5)
-    ]), config);
-    const result = parseCd2FileOperation(response);
-    if (!result.success && !/exist|duplicate|重复|已添加/i.test(result.error)) throw new Error(result.error || "CloudDrive2 添加离线任务失败。");
-    return result;
-  }
-
-  function normalizeSearchText(value) {
-    return String(value || "").toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^a-z0-9\u3400-\u9fff]+/g, "");
-  }
-
-  function videoFileScore(file, expectedName) {
-    if (file.isDirectory || !/\.(?:mp4|mkv|webm|mov|m4v|avi|wmv|flv|ts|m2ts)$/i.test(file.name || file.fullPathName)) return -1;
-    const expected = normalizeSearchText(expectedName);
-    const actual = normalizeSearchText(file.name || file.fullPathName);
-    const nameBonus = expected && (actual.includes(expected) || expected.includes(actual)) ? 1e15 : 0;
-    return nameBonus + Math.max(0, Number(file.size) || 0);
-  }
-
-  async function expandCd2Directories(config, files, expectedName) {
-    const output = [...files];
-    const queue = files.filter((file) => file.isDirectory && file.fullPathName).slice(0, 12).map((file) => ({ path: file.fullPathName, depth: 0 }));
-    const seen = new Set(queue.map((item) => item.path));
-    while (queue.length && seen.size <= 80) {
-      const current = queue.shift();
-      let children = [];
-      try { children = await getCd2SubFiles(config, current.path, false); } catch { continue; }
-      output.push(...children);
-      if (current.depth >= 4) continue;
-      children.filter((file) => file.isDirectory && file.fullPathName).forEach((file) => {
-        if (seen.has(file.fullPathName)) return;
-        seen.add(file.fullPathName);
-        queue.push({ path: file.fullPathName, depth: current.depth + 1 });
-      });
-      if (output.some((file) => videoFileScore(file, expectedName) >= 1e15)) break;
-    }
-    return output;
-  }
-
-  async function findCd2Playable(config, names) {
-    const terms = [];
-    names.filter(Boolean).forEach((name) => {
-      const clean = String(name).replace(/\.[a-z0-9]{2,5}$/i, "").trim();
-      const code = clean.match(/[a-z]{2,10}[-_ ]?\d{2,6}/i)?.[0];
-      [code, clean.slice(0, 80)].filter((item) => item && item.length >= 3).forEach((item) => {
-        if (!terms.includes(item)) terms.push(item);
-      });
-    });
-    let candidates = [];
-    for (const term of terms.slice(0, 4)) {
-      try { candidates.push(...await searchCd2Files(config, term)); } catch {}
-      if (candidates.some((file) => videoFileScore(file, names[0]) >= 0)) break;
-    }
-    if (!candidates.length) {
-      try {
-        const top = await getCd2SubFiles(config, config.cloudPath, true);
-        const expected = names.map(normalizeSearchText).filter(Boolean);
-        candidates = top.filter((file) => {
-          const actual = normalizeSearchText(file.name);
-          return expected.some((value) => actual.includes(value) || value.includes(actual));
-        });
-      } catch {}
-    }
-    candidates = await expandCd2Directories(config, candidates, names[0]);
-    const videos = candidates.filter((file) => videoFileScore(file, names[0]) >= 0);
-    return videos.sort((a, b) => videoFileScore(b, names[0]) - videoFileScore(a, names[0]))[0] || null;
-  }
-
-  async function getCd2PlaybackUrl(config, file) {
-    const response = await cd2Grpc("GetDownloadUrlPath", cd2Message([
-      cd2StringField(1, file.fullPathName),
-      cd2VarintField(2, 1),
-      cd2VarintField(3, 1)
-    ]), config);
-    const fields = cd2ParseProto(response);
-    const directUrl = fields.get(3)?.[0]?.string || "";
-    if (/^https?:\/\//i.test(directUrl)) return directUrl;
-    const template = fields.get(1)?.[0]?.string || "";
-    const base = new URL(config.baseUrl);
-    if (template) {
-      const path = template
-        .replaceAll("{SCHEME}", base.protocol.replace(":", ""))
-        .replaceAll("{HOST}", base.host)
-        .replaceAll("{PREVIEW}", "true");
-      return new URL(path, base.origin).href;
-    }
-    const encoded = encodeURIComponent(file.fullPathName.replace(/^\/+/, ""));
-    return `${base.origin}/static/${base.protocol.replace(":", "")}/${base.host}/true/${encoded}`;
-  }
-
-  function getCd2LocalFilePath(config, file) {
-    const remote = String(file?.fullPathName || "").replace(/\\/g, "/");
-    const root = String(config.cloudPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    if (!remote || !root || !remote.toLowerCase().startsWith(`${root.toLowerCase()}/`)) {
-      throw new Error("视频不在当前 115 转存目录下，无法映射本地文件。");
-    }
-    const relative = remote.slice(root.length).replace(/^\/+/, "").replace(/\//g, "\\");
-    if (!config.localMountPath) throw new Error("请先在设置中填写 CloudDrive2 本地挂载目录。");
-    return `${config.localMountPath}\\${relative}`;
-  }
-
-  function localFileUrl(path) {
-    const normalized = String(path || "").replace(/\\/g, "/");
-    const encoded = normalized.split("/").map((part, index) => index === 0 ? part : encodeURIComponent(part)).join("/");
-    return `file:///${encoded}`;
-  }
-
-  async function resolveCd2PlaybackTarget(config, file) {
-    if (config.playMode === "local") {
-      const path = getCd2LocalFilePath(config, file);
-      return { mode: "local", url: localFileUrl(path), path };
-    }
-    return { mode: "stream", url: await getCd2PlaybackUrl(config, file), path: file.fullPathName };
-  }
-
-  async function testCd2Direct(config = null) {
-    const active = normalizeCd2Config(config || await readCd2Config());
-    const files = await getCd2SubFiles(active, active.cloudPath, false);
-    return { ok: true, count: files.length, config: active };
-  }
-
-  async function saveCd2Links(links, onProgress) {
-    const config = await readCd2Config();
-    await ensureCd2Folder(config);
-    let successCount = 0;
-    const results = [];
-    for (let index = 0; index < links.length; index += 1) {
-      onProgress?.(`正在提交 ${index + 1}/${links.length} 到 115…`);
-      try {
-        await addCd2Offline(config, links[index]);
-        successCount += 1;
-        results.push({ ok: true, link: links[index] });
-      } catch (error) {
-        results.push({ ok: false, link: links[index], error: String(error?.message || error) });
-      }
-    }
-    if (!successCount) throw new Error(results[0]?.error || "没有任务提交成功。");
-    return { ok: true, successCount, results };
-  }
-
-  async function playCd2Link(link, onProgress) {
-    const config = await readCd2Config();
-    await ensureCd2Folder(config);
-    const hash = downloadLinkHash(link).toLowerCase();
-    const linkName = downloadLinkName(link);
-    onProgress?.("正在查找已有视频…");
-    const cachedFile = await findCd2Playable(config, [linkName]);
-    if (cachedFile) {
-      return { ok: true, file: cachedFile, ...(await resolveCd2PlaybackTarget(config, cachedFile)) };
-    }
-    let offline = null;
-    try {
-      offline = (await listCd2Offline(config)).find((item) => hash && item.infoHash.toLowerCase() === hash) || null;
-    } catch {}
-    if (!offline) await addCd2Offline(config, link);
-    // New offline tasks cannot be played before 115 exposes the resulting
-    // file. Keep this internal; users only choose the playback target.
-    const deadline = Date.now() + 30 * 60000;
-    let lastSearch = 0;
-    while (Date.now() < deadline) {
-      let list = [];
-      try { list = await listCd2Offline(config); } catch {}
-      offline = list.find((item) => (hash && item.infoHash.toLowerCase() === hash) || item.url === link) || offline;
-      if (offline?.status === 3) throw new Error(`115 离线任务失败：${offline.name || linkName || "未知任务"}`);
-      const finished = offline?.status === 2;
-      onProgress?.(finished ? "转存完成，正在定位视频文件…" : `115 正在离线下载${offline?.name ? `：${offline.name}` : "…"}`);
-      if ((finished || !offline) && Date.now() - lastSearch > 4500) {
-        lastSearch = Date.now();
-        const file = await findCd2Playable(config, [offline?.name, linkName]);
-        if (file) return { ok: true, file, ...(await resolveCd2PlaybackTarget(config, file)) };
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, 2500));
-    }
-    throw new Error("115 尚未生成可播放文件，离线任务仍会继续执行。");
-  }
-
-  async function probeCd2Bridge() {
-    const config = await readCd2Config();
-    if (!config.apiToken) {
-      setCd2BridgeStatus("CloudDrive2 直连：未配置 API Token · 请到瀑光设置中填写", "error");
-      return { ok: false };
-    }
-    setCd2BridgeStatus("CloudDrive2 直连：检测中…");
-    try {
-      const response = await testCd2Direct(config);
-      setCd2BridgeStatus(`CloudDrive2 已直连 · 目标 ${config.cloudPath} · ${response.count} 项`, "ready");
-      return response;
-    } catch (error) {
-      setCd2BridgeStatus(String(error?.message || error), "error");
-      return { ok: false, error: String(error?.message || error) };
-    }
-  }
-
-  function prepareCd2PlaybackWindow() {
-    const popup = window.open("about:blank", "_blank");
-    if (!popup) return null;
-    try {
-      popup.document.title = "瀑光 · 正在打开";
-      popup.document.body.innerHTML = '<main style="min-height:100vh;display:grid;place-items:center;background:#101114;color:#f5f5f4;font:700 16px/1.6 system-ui"><div><b style="display:block;font-size:22px">正在打开视频</b><span style="color:#a1a1aa">优先查找已有文件，新任务准备好后自动继续</span></div></main>';
-    } catch {}
-    return popup;
-  }
-
-  async function runCd2Action(action, links, button = null) {
-    const clean = (links || []).filter((url) => /^(?:magnet:\?|ed2k:\/\/)/i.test(String(url || "")));
-    if (!clean.length) return;
-    const original = button?.textContent || "";
-    const playbackWindow = action === "play-browser" ? prepareCd2PlaybackWindow() : null;
-    if (button) {
-      button.disabled = true;
-      button.textContent = action === "play-browser" ? "启动中" : "保存中";
-    }
-    let response = null;
-    try {
-      if (action === "play-browser") {
-        response = await playCd2Link(clean[0], (text) => setCd2BridgeStatus(text));
-        if (response.mode === "local" && playbackWindow && !playbackWindow.closed) playbackWindow.close();
-        if (response.mode !== "local" && playbackWindow && !playbackWindow.closed) playbackWindow.location.replace(response.url);
-        else if (typeof GM_openInTab === "function") GM_openInTab(response.url, { active: true, insert: true });
-        else window.open(response.url, "_blank", "noopener");
-        setCd2BridgeStatus(`已打开${response.mode === "local" ? "本地文件" : "流媒体"}：${response.file.name}`, "ready");
-        updateStatus(response.mode === "local" ? "已请求打开本地挂载文件" : "已打开 CloudDrive2 流媒体");
-      } else {
-        response = await saveCd2Links(clean, (text) => setCd2BridgeStatus(text));
-        const successCount = Number(response.successCount || 0);
-        setCd2BridgeStatus(`已提交 ${successCount}/${clean.length} 条到 ${cd2SessionConfig.cloudPath}`, "ready");
-        updateStatus(`已提交 ${successCount} 条到 115`);
-      }
-    } catch (error) {
-      const message = String(error?.message || error || "提交失败");
-      response = { ok: false, error: message };
-      if (playbackWindow && !playbackWindow.closed) playbackWindow.close();
-      setCd2BridgeStatus(message, "error");
-      updateStatus(message);
-    }
-    if (button) {
-      button.disabled = false;
-      button.textContent = response?.ok ? "已完成" : "重试";
-      window.setTimeout(() => { if (button.isConnected) button.textContent = original; }, 1400);
-    }
-  }
-
-  function collectPageDownloadLinks() {
-    const found = new Map();
-    const remember = (raw) => {
-      const url = decodeCapturedLink(raw).replace(/[\u200b\u200c\u200d]/g, "");
-      if (!/^(?:magnet:\?|ed2k:\/\/)/i.test(url)) return;
-      const type = /^magnet:/i.test(url) ? "MAGNET" : "ED2K";
-      const key = url.toLowerCase();
-      if (!found.has(key)) found.set(key, { type, url });
-    };
-
-    document.querySelectorAll("a[href], [data-url], [data-href], [data-link]").forEach((node) => {
-      ["href", "data-url", "data-href", "data-link"].forEach((attr) => remember(node.getAttribute?.(attr) || ""));
-    });
-
-    const source = `${document.documentElement?.innerHTML || ""}\n${document.body?.innerText || ""}`.slice(0, 12 * 1024 * 1024);
-    for (const match of source.matchAll(/magnet:\?[^"'<>\\\s]+/gi)) remember(match[0]);
-    for (const match of source.matchAll(/ed2k:\/\/\|(?:file|server)\|[^"'<>\\\s]+/gi)) remember(match[0]);
-    return [...found.values()].slice(0, 1000);
-  }
-
-  async function copyCapturedText(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
-      document.documentElement.appendChild(textarea);
-      textarea.select();
-      let ok = false;
-      try { ok = document.execCommand("copy"); } catch {}
-      textarea.remove();
-      return ok;
-    }
-  }
-
-  function renderLinkGrabberPanel() {
-    const panel = state.linkGrabberPanel;
-    if (!panel) return;
-    const list = panel.querySelector(".xiv-link-list");
-    const count = panel.querySelector(".xiv-link-count");
-    if (!list || !count) return;
-    const items = state.grabbedDownloadLinks;
-    const magnets = items.filter((item) => item.type === "MAGNET").length;
-    const ed2k = items.length - magnets;
-    count.textContent = `${magnets} 磁力 · ${ed2k} ED2K`;
-    list.replaceChildren();
-    if (!items.length) {
-      const empty = document.createElement("div");
-      empty.className = "xiv-queue-empty";
-      empty.textContent = "当前页面没有识别到 magnet 或 ed2k 链接。";
-      list.appendChild(empty);
-      return;
-    }
-    items.forEach((item, index) => {
-      const row = document.createElement("div");
-      row.className = "xiv-link-row";
-      const type = document.createElement("span");
-      type.className = "xiv-link-type";
-      type.textContent = item.type;
-      const copy = document.createElement("span");
-      copy.className = "xiv-link-copy-text";
-      const name = document.createElement("span");
-      name.className = "xiv-link-name";
-      name.textContent = capturedLinkName(item);
-      const value = document.createElement("span");
-      value.className = "xiv-link-value";
-      value.textContent = item.url;
-      copy.append(name, value);
-      const actions = document.createElement("span");
-      actions.className = "xiv-link-row-actions";
-      actions.innerHTML = `<button type="button" data-link-row-action="play" data-link-index="${index}">播放</button><button type="button" data-link-row-action="save" data-link-index="${index}">存115</button><button type="button" data-link-row-action="copy" data-link-index="${index}">复制</button>`;
-      row.append(type, copy, actions);
-      list.appendChild(row);
-    });
-  }
-
-  function scanPageDownloadLinks() {
-    state.grabbedDownloadLinks = collectPageDownloadLinks();
-    renderLinkGrabberPanel();
-    updateStatus(state.grabbedDownloadLinks.length
-      ? `找到 ${state.grabbedDownloadLinks.length} 条下载链接`
-      : "未找到磁力或 ED2K 链接");
-  }
-
-  function toggleLinkGrabberPanel() {
-    if (!state.linkGrabberPanel) return;
-    const open = state.linkGrabberPanel.dataset.open === "true";
-    if (open) {
-      state.linkGrabberPanel.dataset.open = "false";
-      return;
-    }
-    closePanels("link-grabber");
-    scanPageDownloadLinks();
-    state.linkGrabberPanel.dataset.open = "true";
-    void probeCd2Bridge();
   }
 
   function fetchSameOriginDocumentViaFrame(targetUrl, timeoutMs = 18000, signal = null) {
@@ -3301,9 +2554,15 @@
 
   function rejectImage(url) {
     const key = keyForUrl(url);
-    state.imageKeys.delete(key);
     const index = state.images.indexOf(url);
-    if (index >= 0) state.images.splice(index, 1);
+    if (index < 0) return;
+    if (state.lightbox?.dataset.active === "true") {
+      if (index === state.index) return;
+      if (index < state.index) state.index -= 1;
+    }
+    state.imageKeys.delete(key);
+    state.renderedKeys.delete(key);
+    state.images.splice(index, 1);
     if (index >= 0) {
       state.renderScanIndex = Math.min(state.renderScanIndex || 0, index);
       // Pending cards refer to collection indices. Removing an earlier image
@@ -3319,7 +2578,7 @@
   }
 
   function isLoadedPhotoLike(img) {
-    if (isGenericX810114Page()) return true;
+    if (isGenericX810114Page() || state.parkFeed) return true;
     const url = img.currentSrc || img.src || "";
     if (isGifUrl(url)) return true;
     const w = img.naturalWidth;
@@ -3546,6 +2805,126 @@
     return added;
   }
 
+  // FLJ renders only the poster until hover. Match the actual selected media
+  // by its cover URL, never by feed rank (ads and live sorting change it).
+  function parkVideoPairs(items) {
+    const pairs = new Map();
+    for (const post of items || []) {
+      const media = post?.media?.[post.position];
+      if (!media?.image || !media.src || !isVideoUrl(media.src)) continue;
+      const poster = absoluteUrl(media.image, location.href);
+      const src = absoluteUrl(media.src, location.href);
+      if (!/^https?:\/\//i.test(src) || !poster) continue;
+      pairs.set(poster, pairs.has(poster) && pairs.get(poster) !== src ? "" : src);
+    }
+    return pairs;
+  }
+
+  function parkFeedPages() {
+    const pages = new Set();
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (!entry.name.startsWith(location.origin + "/api/feed?")) continue;
+      const url = new URL(entry.name);
+      if (url.searchParams.get("offset") === "0") pages.clear();
+      pages.add(url.href);
+    }
+    if (!pages.size) {
+      const code = new URL(location.href).searchParams.get("code") || "";
+      const query = new URLSearchParams({ tab: "home", sort: code ? "new" : "hot", type: "", lang: "", area: "", city: "", q: "", code, offset: 0 });
+      pages.add(location.origin + "/api/feed?" + query);
+    }
+    return [...pages];
+  }
+
+  async function resolveParkFeed(feed) {
+    if (!feed.pending.size) return;
+    if (feed.busy) { feed.rescan = true; return; }
+    feed.busy = true;
+    const { signal } = state.collectionController;
+    try {
+      for (const page of parkFeedPages()) {
+        if (signal.aborted || !feed.pending.size) break;
+        if (feed.requested.has(page)) continue;
+        feed.requested.add(page);
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        signal.addEventListener("abort", abort, { once: true });
+        const timer = setTimeout(abort, 3500);
+        try {
+          const response = await fetch(page, { signal: controller.signal, credentials: "same-origin" });
+          if (!response.ok) continue;
+          const data = await response.json();
+          if (signal.aborted || state.parkFeed !== feed) return;
+          for (const [poster, src] of parkVideoPairs(data.items)) {
+            feed.sources.set(poster, src);
+            if (src && feed.pending.has(poster)) promoteParkCover(feed, poster, src);
+          }
+        } catch {
+          // Retain the site's cover and its own preview as an on-demand fallback.
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+        }
+      }
+    } finally {
+      feed.busy = false;
+      if (feed.rescan && !signal.aborted && state.parkFeed === feed) {
+        feed.rescan = false;
+        void resolveParkFeed(feed);
+      }
+    }
+  }
+
+  function promoteParkCover(feed, poster, src) {
+    const index = state.images.indexOf(poster);
+    if (index < 0 || state.imageKeys.has(src)) return;
+    const cover = feed.pending.get(poster);
+    if (!cover?.isConnected || cover.querySelector("img")?.src !== poster) return;
+    feed.pending.delete(poster);
+    state.imageKeys.delete(poster);
+    state.imageKeys.add(src);
+    state.images[index] = src;
+    rememberPosterUrl(src, poster);
+    if (state.renderedKeys.delete(poster)) state.renderedKeys.add(src);
+    const queued = state.renderQueue.find(item => item.key === poster);
+    if (queued) Object.assign(queued, { key: src, url: src });
+    const tile = state.grid.querySelector('.xiv-tile[data-url-key="' + CSS.escape(poster) + '"]');
+    if (tile) {
+      tile.dataset.url = tile.dataset.urlKey = src;
+      applyMediaFilter([tile]);
+      scheduleTileMediaReconcile();
+      const mark = document.createElement("i");
+      mark.className = "xiv-video-mark";
+      mark.setAttribute("aria-hidden", "true");
+      tile.appendChild(mark);
+    }
+    if (state.lightbox?.dataset.active === "true" && state.index === index) {
+      clearTimeout(state.highResResolveTimer);
+      setLightboxVideo(src);
+    }
+    updateCounter();
+  }
+
+  function collectParkFeed(doc) {
+    const feed = state.parkFeed ||= { requested: new Set(), pending: new Map(), sources: new Map(), seen: new WeakMap() };
+    for (const cover of doc.querySelectorAll("#grid article[data-index] > .cover")) {
+      const poster = cover.querySelector("img")?.src;
+      if (!poster || !IMAGE_EXT.test(poster) || feed.seen.get(cover) === poster) continue;
+      feed.seen.set(cover, poster);
+      const preview = cover.querySelector("video.preview")?.src?.split("#")[0];
+      const src = isVideoUrl(preview) ? preview : cover.hasAttribute("data-watch") && feed.sources.get(poster);
+      if (src) {
+        addImage(src, "", poster);
+      } else if (addImage(poster)) {
+        if (cover.hasAttribute("data-watch")) feed.pending.set(poster, cover);
+        else if (cover.href === poster.replace("?name=medium", "?name=large")) state.highResByImage.set(poster, cover.href);
+      }
+    }
+    renderImages();
+    void resolveParkFeed(feed);
+    updateStatus('已收集 ' + state.images.length + ' 张');
+  }
+
   function collectFromDocument(doc, base) {
     let added = 0;
     if (samePageUrl(base, activeGalleryQueueUrl())) {
@@ -3554,6 +2933,14 @@
     }
     state.collectionBase = base;
     doc.documentElement.dataset.xivBase = base;
+    if (location.hostname === "flj-park.com" && doc === document && doc.querySelector("#grid")) {
+      collectParkFeed(doc);
+      return;
+    }
+    if (location.hostname === "x.810114.xyz" && isX810114ProfilePage() && doc === document && doc.querySelector("main")) {
+      seedX810114FromPage(doc);
+      if (state.images.length) return;
+    }
     collectVideoPosters(doc, base);
     refreshGalleryQueue(doc, base);
     rememberExpectedImageCount(doc);
@@ -3691,6 +3078,7 @@
     state.imageLoadObserver?.disconnect();
     state.imageLoadObserver = null;
     state.images = [];
+    state.parkFeed = null;
     state.detailByImage.clear();
     state.photoShowByImage.clear();
     state.highResByImage.clear();
@@ -3738,19 +3126,18 @@
   }
 
   function x810114MediaUrl(item) {
-    if (!item?.url) return "";
-    if (item.type === "video" || item.type === "animated_gif") return normalizeX810114VideoUrl(item.url);
-    return item.url.replace("https://pbs.twimg.com", "https://twimg.moonchan.xyz");
+    const raw = typeof item?.url === "string" ? item.url.trim() : "";
+    if (!/^https?:\/\//i.test(raw)) return "";
+    if (isVideoUrl(raw)) return normalizeX810114VideoUrl(raw);
+    if (["video", "animated_gif", "article:video"].includes(item.type)) {
+      return /^https?:\/\//i.test(item.ouo_url) && isVideoUrl(item.ouo_url)
+        ? normalizeX810114VideoUrl(item.ouo_url) : "";
+    }
+    return normalizeX810114ImageUrl(raw);
   }
 
   function normalizeX810114VideoUrl(url) {
-    try {
-      const parsed = new URL(url);
-      if (/^(twimg(?:\.l)?\.moonchan\.xyz|pbs\.moonchan\.xyz)$/i.test(parsed.hostname)) {
-        parsed.hostname = "video.twimg.com"; parsed.port = "";
-      }
-      return parsed.href;
-    } catch { return url || ""; }
+    return normalizeX810114ImageUrl(url);
   }
 
   function normalizeMediaUrl(url) {
@@ -3929,7 +3316,8 @@
   }
 
   function normalizeX810114ImageUrl(url) {
-    return url ? url.replace("https://pbs.twimg.com", "https://twimg.moonchan.xyz") : "";
+    // Match the host used by the site's no-referrer player, preserving signed paths.
+    return (url || "").replace(/^https?:\/\/(?:(?:twimg(?:\.l)?|pbs)\.moonchan\.xyz|(?:pbs|video(?:-cf)?)\.twimg\.com)(?::\d+)?\//i, "https://video-cf.twimg.com/");
   }
 
   function x810114ImageValues(item) {
@@ -3969,10 +3357,11 @@
   }
 
   function x810114PosterUrl(item) {
+    if (typeof item?.cover === "string" && IMAGE_EXT.test(item.cover)) return normalizeX810114ImageUrl(item.cover);
     const raw = x810114ImageValues(item)
       .map((url) => fastVideoPosterUrl(url))
       .find((url) => url && isMediaUrl(url) && !isVideoUrl(url));
-    return raw || "";
+    return normalizeX810114ImageUrl(raw);
   }
 
   function isBlockedPromoItem(item) {
@@ -4009,6 +3398,8 @@
   }
 
   function alternateImageUrl(url) {
+    if (/^https:\/\/video-cf\.twimg\.com\//i.test(url)) return url.replace("video-cf.twimg.com", "pbs.twimg.com");
+    if (/^https:\/\/pbs\.twimg\.com\//i.test(url) && isGenericX810114Page()) return normalizeX810114ImageUrl(url);
     if (/^https:\/\/twimg\.moonchan\.xyz\//i.test(url)) {
       return url.replace(/^https:\/\/twimg\.moonchan\.xyz\//i, "https://pbs.twimg.com/");
     }
@@ -4031,7 +3422,7 @@
         img.dataset.awaitingFallback = "";
         return;
       }
-      const fallback = alternateImageUrl(url) || fallbackUrl;
+      const fallback = fallbackUrl || alternateImageUrl(url);
       if (!fallback) {
         loadImageViaBlob(img, img.currentSrc || img.src || url);
         img.dataset.awaitingFallback = "";
@@ -4119,7 +3510,9 @@
       return;
     }
     img.dataset.repairTried = "true";
+    const generation = state.collectionGeneration;
     const highResUrl = await resolveHighResUrl(url);
+    if (generation !== state.collectionGeneration || !img.isConnected || img.closest(".xiv-tile")?.dataset.url !== url) return;
     if (!highResUrl || highResUrl === url) {
       rejectImage(url);
       return;
@@ -4135,11 +3528,20 @@
     else if (index >= eagerLimit) img.dataset.xivDeferredImage = "true";
     img.decoding = "async";
     applyInitialAspectRatio(img, url);
+    // Standard Twitter renditions share an ID. Leave signed and unfamiliar
+    // queries intact and keep the original URL as the collection identity.
+    if (/^https:\/\/video-cf\.twimg\.com\/media\//.test(url) && /[?&]name=(?:orig|large)(?:&|$)/.test(url)) {
+      const params = new URL(url).searchParams;
+      if ([...params.keys()].every(k => k === "name" || k === "format")) {
+        state.albumPreviews.set(url, url.replace(/([?&]name=)(?:orig|large)(?=&|$)/, "$1medium"));
+      }
+    }
     const preview = state.albumPreviews.get(url);
     setImageSourceWithFallback(img, preview || url, preview ? url : "");
     img.addEventListener("load", () => {
       if (preview && img.currentSrc === url) state.albumPreviews.delete(url);
-      if (preview && img.currentSrc === preview) scheduleTileMediaReconcile();
+      if (preview && img.currentSrc === preview && !isGenericX810114Page()) scheduleTileMediaReconcile();
+      if (!img.isConnected || img.closest(".xiv-tile")?.dataset.url !== url) return;
       if (!preview && !isLoadedPhotoLike(img)) rejectImage(url);
       const previousRatio = state.mediaRatioByImage.get(keyForUrl(url)) || 0;
       rememberMediaRatio(url, img.naturalWidth || 0, img.naturalHeight || 0);
@@ -4434,16 +3836,17 @@
 
   function armVideoSourceTimeout(video, request) {
     clearTimeout(Number(video.dataset.loadTimer || 0));
-    if (request.index + 1 >= request.sources.length || video.readyState >= 2) return;
+    if (video.readyState >= 2 || request.sources.length < 2) return;
     const index = request.index;
     const stillLoading = () => videoSourceRequests.get(video) === request && request.index === index
       && video.isConnected && video.readyState < 2 && video.dataset.played !== "true";
     const elapsed = Date.now() - request.startedAt;
-    const firstDeadline = request.autoplay ? 2500 : 5000;
+    const last = request.index + 1 >= request.sources.length;
+    const firstDeadline = last ? 10000 : request.autoplay ? 2500 : 5000;
     video.dataset.loadTimer = String(window.setTimeout(() => {
       if (!stillLoading()) return;
       const now = Date.now();
-      if (request.autoplay && (video.readyState >= 1 || (request.progressAt && now - request.progressAt < 1200))) {
+      if (!last && request.autoplay && (video.readyState >= 1 || (request.progressAt && now - request.progressAt < 1200))) {
         video.dataset.loadTimer = String(window.setTimeout(() => {
           if (stillLoading()) advanceVideoSource(video);
         }, Math.max(0, 6000 - (now - request.startedAt))));
@@ -4455,12 +3858,23 @@
 
   function advanceVideoSource(video) {
     const request = videoSourceRequests.get(video);
-    if (!request || !video.isConnected || video.dataset.played === "true") return false;
+    if (!request || !video.isConnected) return false;
+    if (video.dataset.played === "true") {
+      // Only a genuine transfer error should change hosts after playback starts.
+      if (state.lightboxVideoPlayer?.video !== video || !video.error || video.ended || video.error.code === 1) return false;
+      request.resumeAt = video.currentTime || 0;
+      delete video.dataset.played;
+      if (!state.videoLoading) showVideoLoading(state.lightboxVideoPlayer);
+    }
     clearTimeout(Number(video.dataset.loadTimer || 0));
     if (request.index + 1 >= request.sources.length) {
       video.dataset.flSourceFailed = "true";
       video.dataset.flPlaybackBlocked = "true";
-      if (video.dataset.flLightboxVideo === "true" || state.lightbox?.contains(video)) updateStatus("视频源无法加载，请稍后重试或更换网络");
+      if (state.lightboxVideoPlayer?.video === video) {
+        const label = state.videoLoading?.querySelector("span");
+        if (label) label.textContent = "加载失败，点此重试";
+        updateStatus("视频源无法加载，请点击重试");
+      }
       return false;
     }
     request.index += 1;
@@ -4535,6 +3949,12 @@
     video.dataset.previewTime = String(previewTime || 0);
     video.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
     video.addEventListener("loadedmetadata", () => {
+      const request = videoSourceRequests.get(video);
+      if (request?.resumeAt > 0 && request.resumeAt < video.duration) {
+        try { video.currentTime = request.resumeAt; } catch {}
+      }
+    });
+    video.addEventListener("loadedmetadata", () => {
       if (keepFirstFrame && (previewMode === "seek" || previewMode === "canvas") && previewTime > 0 && Number.isFinite(video.duration) && video.duration > 0.8) {
         try {
           video.currentTime = Math.min(previewTime, Math.max(0, video.duration - 0.25));
@@ -4596,14 +4016,34 @@
     return video;
   }
 
-  async function fetchX810114ProfileData(url, signal) {
+  async function fetchX810114ProfileData(url, signal, onPartial = null) {
     const name = x810114ProfileName(url);
     if (!name) return null;
-    const stamp = new Date().toISOString().slice(0, 10);
+    let stamp = new Date().toISOString().slice(0, 10);
+    // The site's timeline is capped at 150 entries in storage. A partial
+    // snapshot can paint the grid immediately, but must not truncate navigation.
+    let entry;
+    try {
+      entry = JSON.parse(localStorage.getItem("tp_v2_timelines_cache_v1") || "{}")[name.toLowerCase()];
+    } catch { /* Storage is optional in private browsing. */ }
+    if (entry) {
+      const cached = entry?.data;
+      const age = Date.now() - Number(entry?.savedAt);
+      if (age >= 0 && age < 1800000 && String(cached?.username || "").toLowerCase() === name.toLowerCase()
+        && !cached.error && Array.isArray(cached.timeline) && cached.timeline.length
+        && cached.timeline.some(item => MEDIA_EXT.test(x810114MediaUrl(item)))) {
+        signal?.throwIfAborted();
+        if (Number(cached.total_urls) > 0 && cached.timeline.length >= Number(cached.total_urls)) return cached;
+        if (entry.lastModify) stamp = String(entry.lastModify);
+        onPartial?.(cached);
+      }
+    }
+    stamp = encodeURIComponent(stamp);
     const base = "https://x.moonchan.xyz/api/twitter";
     const urls = [`${base}/v2/users/${encodeURIComponent(name)}/timeline?t=${stamp}`,
       `${base}/${encodeURIComponent(name)}.json.gz?t=${stamp}`];
     const errors = [];
+    const deadline = Date.now() + 10000;
     const validate = data => {
       if (!data || !Array.isArray(data.timeline) || data.error) throw new Error(data?.error || "站点数据格式不正确");
       if (Number(data.total_urls) > 0 && !data.timeline.length) throw new Error("站点返回了不完整的分组数据");
@@ -4612,12 +4052,13 @@
     };
     for (const apiUrl of urls) {
       signal?.throwIfAborted();
+      if (Date.now() >= deadline) break;
       const controller = new AbortController();
       const abort = () => controller.abort();
       signal?.addEventListener("abort", abort, { once: true });
-      const timer = setTimeout(abort, 8000);
+      const timer = setTimeout(abort, Math.min(4000, deadline - Date.now()));
       try {
-        const res = await fetch(apiUrl, { credentials: "omit", cache: "no-store", signal: controller.signal });
+        const res = await fetch(apiUrl, { credentials: "omit", cache: "default", signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = validate(await res.json());
         signal?.throwIfAborted();
@@ -4631,12 +4072,14 @@
       }
       // Tampermonkey/extension transport can recover a blocked cross-origin
       // page request while preserving cancellation and bounded timeouts.
+      const remaining = Math.min(2500, deadline - Date.now());
+      if (remaining <= 0) break;
       const backgroundController = new AbortController();
       const abortBackground = () => backgroundController.abort();
       signal?.addEventListener("abort", abortBackground, { once: true });
-      const backgroundTimer = setTimeout(abortBackground, 8000);
+      const backgroundTimer = setTimeout(abortBackground, remaining);
       try {
-        const res = await waitWithSignal(fetchTextViaBackground(apiUrl, url, backgroundController.signal, 8000), backgroundController.signal);
+        const res = await waitWithSignal(fetchTextViaBackground(apiUrl, url, backgroundController.signal, remaining), backgroundController.signal);
         signal?.throwIfAborted();
         if (!res?.ok) throw new Error(res?.error || "备用读取失败");
         return validate(JSON.parse(res.text || ""));
@@ -4656,53 +4099,87 @@
     const signal = state.collectionController.signal;
     updateStatus("读取站点数据");
     let data;
-    try { data = await fetchX810114ProfileData(location.href, signal); }
+    const profileUrl = location.href;
+    const current = () => !signal.aborted && generation === state.collectionGeneration && location.href === profileUrl;
+    try {
+      data = await fetchX810114ProfileData(profileUrl, signal, partial => {
+        if (current()) applyX810114ProfileData(partial);
+      });
+    }
     catch (error) {
       if (signal.aborted || generation !== state.collectionGeneration) return false;
       throw error;
     }
-    if (!data || signal.aborted || generation !== state.collectionGeneration) return false;
+    if (!data || !current()) return false;
     return applyX810114ProfileData(data);
   }
 
   function applyX810114ProfileData(data) {
     const timeline = Array.isArray(data.timeline) ? data.timeline : [];
-    state.expectedImages = Number(data.total_urls || timeline.length || 0);
-    let added = 0;
+    state.expectedImages = Math.max(state.expectedImages || 0, Number(data.total_urls || timeline.length || 0));
     for (const item of timeline) {
       if (isBlockedPromoItem(item)) continue;
       const url = x810114MediaUrl(item);
-      if (url && MEDIA_EXT.test(url) && addImage(url, "", x810114PosterUrl(item))) added += 1;
+      if (!url || !MEDIA_EXT.test(url) || state.imageKeys?.has(url)) continue;
+      addImage(url, "", isVideoUrl(url) ? x810114PosterUrl(item) : "");
     }
-    state.x810114ApiMode = added > 0;
+    state.x810114ApiMode = state.images.length > 0;
     renderImages();
     updateStatus(`已收集 ${state.images.length} 张`);
-    return added > 0;
+    return state.x810114ApiMode;
+  }
+
+  function seedX810114FromPage(doc) {
+    const timeline = [];
+    for (const node of doc.querySelectorAll('main img.object-contain, main iframe[title="video-player"][srcdoc], main video')) {
+      if (state.root?.contains(node)) continue;
+      const frame = node.tagName === "IFRAME";
+      const video = frame ? new DOMParser().parseFromString(node.getAttribute("srcdoc"), "text/html").querySelector("video") : node;
+      const url = video?.currentSrc || video?.getAttribute("src") || video?.querySelector("source")?.getAttribute("src");
+      if (!url || !/^https:\/\/(?:video(?:-cf)?\.twimg\.com|pbs\.twimg\.com|twimg\.moonchan\.xyz)\//i.test(url)) continue;
+      if (isVideoUrl(url)) timeline.push({ url, type: "video", cover: video.getAttribute("poster") });
+      else if (/\/media\//.test(url)) timeline.push({ url, type: "photo" });
+    }
+    if (timeline.length) applyX810114ProfileData({ timeline });
   }
 
   async function prepareGenericX810114Page(sourceDoc = document, sourceUrl = location.href) {
     const generation = state.collectionGeneration;
     const isCurrent = () => generation === state.collectionGeneration && !state.collectionController.signal.aborted;
-    collectVideoPosters(sourceDoc, sourceUrl);
     if (!isX810114ProfilePage()) {
       collectFromDocument(sourceDoc, sourceUrl);
       updateStatus(`已收集 ${state.images.length} 张`);
       return;
     }
+    const seed = () => {
+      if (isCurrent() && !state.images.length && sourceUrl === location.href) seedX810114FromPage(sourceDoc);
+    };
+    // React may mount the feed after FlowLens is opened. Stop checking
+    // once the first cards are visible, on cancellation, or after the request.
+    let earlyPaint;
+    const paintWhenReady = () => {
+      seed();
+      if (isCurrent() && !state.images.length && sourceUrl === location.href) earlyPaint = setTimeout(paintWhenReady, 300);
+    };
+    earlyPaint = setTimeout(paintWhenReady, 80);
     try {
       if (await collectX810114ProfileFromApi()) return;
     } catch {
       if (!isCurrent()) return;
       updateStatus("接口失败，改用页面收集");
+    } finally {
+      clearTimeout(earlyPaint);
     }
-    if (!isCurrent()) return;
+    if (!isCurrent() || sourceUrl !== location.href) return;
+    seed();
+    state.x810114ApiMode = false;
     const expand = sourceDoc === document ? findButtonByText(/展开全部/) : null;
     if (expand) {
       updateStatus("正在展开全部");
       expand.click();
       await sleep(900);
     }
-    if (!isCurrent()) return;
+    if (!isCurrent() || sourceUrl !== location.href) return;
     collectFromDocument(sourceDoc, sourceUrl);
     updateStatus(`已收集 ${state.images.length} 张`);
   }
@@ -5344,7 +4821,7 @@
   }
 
   function closePanels(except = "") {
-    [state.settingsPanel, state.diagnosticsPanel, state.galleryQueuePanel, state.linkGrabberPanel].forEach((panel) => {
+    [state.settingsPanel, state.diagnosticsPanel, state.galleryQueuePanel].forEach((panel) => {
       if (!panel) return;
       if (panel.dataset.panel === except) return;
       panel.dataset.open = "false";
@@ -5375,71 +4852,6 @@
       if (control.type === "checkbox") control.checked = !!state.settings[key];
       else control.value = String(state.settings[key] ?? "");
     });
-    void syncCd2SettingsPanel();
-  }
-
-  async function syncCd2SettingsPanel() {
-    if (!state.settingsPanel) return;
-    const config = await readCd2Config();
-    state.settingsPanel.querySelectorAll("[data-cd2-setting]").forEach((control) => {
-      const value = String(config[control.dataset.cd2Setting] ?? "");
-      if (control.type === "radio") control.checked = control.value === value;
-      else if (document.activeElement !== control) control.value = value;
-    });
-    const localRow = state.settingsPanel.querySelector("[data-cd2-local-row]");
-    if (localRow) localRow.hidden = config.playMode !== "local";
-  }
-
-  function cd2ConfigFromSettingsPanel() {
-    const current = { ...cd2SessionConfig };
-    state.settingsPanel?.querySelectorAll?.("[data-cd2-setting]").forEach((control) => {
-      if (control.type === "radio" && !control.checked) return;
-      current[control.dataset.cd2Setting] = control.value;
-    });
-    return normalizeCd2Config(current);
-  }
-
-  function setCd2SettingsStatus(text, stateName = "") {
-    const node = state.settingsPanel?.querySelector?.(".xiv-cd2-settings-status");
-    if (!node) return;
-    node.textContent = text;
-    node.dataset.state = stateName;
-  }
-
-  async function onCd2SettingsAction(event) {
-    const button = event.target?.closest?.("[data-cd2-action]");
-    if (!button) return;
-    const action = button.dataset.cd2Action;
-    if (action === "tokens") {
-      const config = cd2ConfigFromSettingsPanel();
-      window.open(`${config.baseUrl}/?page=tokens`, "_blank", "noopener");
-      return;
-    }
-    const original = button.textContent;
-    button.disabled = true;
-    button.textContent = action === "test" ? "检测中…" : "保存中…";
-    try {
-      const config = await writeCd2Config(cd2ConfigFromSettingsPanel());
-      if (action === "test") {
-        const result = await testCd2Direct(config);
-        setCd2SettingsStatus(`连接成功 · ${config.cloudPath} 当前 ${result.count} 项`, "ready");
-      } else {
-        setCd2SettingsStatus("设置已保存到油猴私有存储。", "ready");
-      }
-      await probeCd2Bridge();
-    } catch (error) {
-      setCd2SettingsStatus(String(error?.message || error), "error");
-    } finally {
-      button.disabled = false;
-      button.textContent = original;
-    }
-  }
-
-  function onCd2SettingsChange(event) {
-    const control = event.target?.closest?.("[data-cd2-setting]");
-    if (!control || control.dataset.cd2Setting !== "playMode") return;
-    const localRow = state.settingsPanel?.querySelector?.("[data-cd2-local-row]");
-    if (localRow) localRow.hidden = control.value !== "local";
   }
 
   function onSettingsControlChange(event) {
@@ -5623,7 +5035,6 @@
           <button class="xiv-btn" type="button" data-xiv="theme" title="切换主题">${icons.theme}<span>主题</span></button>
           <button class="xiv-btn" type="button" data-xiv="full" title="全屏">${icons.fullscreen}<span>全屏</span></button>
           <button class="xiv-btn" type="button" data-xiv="download" title="下载 ZIP">${icons.download}<span>下载</span></button>
-          <button class="xiv-btn" type="button" data-xiv="link-grabber" title="抓取磁力 / ED2K 链接（M）">${icons.magnet}<span>抓取链接</span></button>
           <button class="xiv-btn" type="button" data-xiv="favzip" title="下载收藏 ZIP">${icons.heart}<span>收藏</span></button>
           <button class="xiv-btn" type="button" data-xiv="links" title="导出链接">${icons.link}<span>链接</span></button>
           <button class="xiv-btn" type="button" data-xiv="auto" title="自动滚动">${icons.play}<span>自动</span></button>
@@ -5648,21 +5059,6 @@
         <label class="xiv-setting-row"><span>打开时自动全屏</span><input type="checkbox" data-setting="autoFullscreen"></label>
         <label class="xiv-setting-row"><span>网格视频预览</span><input type="checkbox" data-setting="videoPreview"></label>
         <label class="xiv-setting-row"><span>主题</span><select class="xiv-select" data-setting="theme"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></label>
-        <section class="xiv-cd2-settings" aria-label="CloudDrive2 直连设置">
-          <div class="xiv-cd2-settings-head"><strong>CloudDrive2 直连</strong><span>无需磁力播放插件</span></div>
-          <div class="xiv-cd2-play-modes" role="radiogroup" aria-label="磁力播放方式">
-            <label class="xiv-cd2-play-mode"><input type="radio" name="xiv-cd2-play-mode" value="stream" data-cd2-setting="playMode"><span class="xiv-cd2-play-mode-card"><span class="xiv-cd2-play-mode-icon">▶</span><span class="xiv-cd2-play-mode-copy"><strong>流媒体</strong><small>通过 CloudDrive2 直链打开</small></span></span></label>
-            <label class="xiv-cd2-play-mode"><input type="radio" name="xiv-cd2-play-mode" value="local" data-cd2-setting="playMode"><span class="xiv-cd2-play-mode-card"><span class="xiv-cd2-play-mode-icon">▰</span><span class="xiv-cd2-play-mode-copy"><strong>本地文件</strong><small>打开 CloudDrive2 挂载路径</small></span></span></label>
-          </div>
-          <div class="xiv-cd2-grid">
-            <label class="xiv-cd2-field" data-wide="true">服务地址<input type="url" data-cd2-setting="baseUrl" placeholder="http://localhost:19798"></label>
-            <label class="xiv-cd2-field" data-wide="true">115 转存目录<input type="text" data-cd2-setting="cloudPath" placeholder="/115/云下载/临时播放"></label>
-            <label class="xiv-cd2-field" data-wide="true">API Token<input type="password" data-cd2-setting="apiToken" autocomplete="off" placeholder="CloudDrive2 → API Tokens 中创建"></label>
-            <label class="xiv-cd2-field" data-wide="true" data-cd2-local-row hidden>本地挂载目录<input type="text" data-cd2-setting="localMountPath" placeholder="E:\\云下载\\临时播放"><small>浏览器需允许 Tampermonkey 访问 file:// 地址。</small></label>
-          </div>
-          <div class="xiv-cd2-controls"><button type="button" data-cd2-action="save">保存直连设置</button><button type="button" data-cd2-action="test">测试连接</button><button type="button" data-cd2-action="tokens">打开 Token 页面</button></div>
-          <div class="xiv-cd2-settings-status">Token 只保存在油猴/扩展私有存储，不写入当前网页。</div>
-        </section>
         <small>入口可以直接拖动，位置会保存。设置会自动保存，刷新网页后完全生效。</small>
       </div>
       <div class="xiv-panel xiv-diagnostics" data-panel="diagnostics">
@@ -5672,12 +5068,6 @@
       <div class="xiv-panel xiv-queue-panel" data-panel="queue" aria-label="组列表">
         <div class="xiv-queue-head"><h3>后续组</h3><span class="xiv-queue-count">0 组</span></div>
         <div class="xiv-queue-list"></div>
-      </div>
-      <div class="xiv-panel xiv-link-panel" data-panel="link-grabber" aria-label="下载链接抓取">
-        <div class="xiv-link-head"><h3>页面下载链接</h3><span class="xiv-link-count">0 磁力 · 0 ED2K</span></div>
-        <div class="xiv-link-actions"><button type="button" data-link-action="save-all">全部存115</button><button type="button" data-link-action="rescan">重新扫描</button><button type="button" data-link-action="copy-all">复制全部</button><button type="button" data-link-action="export">导出 TXT</button></div>
-        <div class="xiv-link-bridge-status">CloudDrive2 直连：等待检测</div>
-        <div class="xiv-link-list"></div>
       </div>
       <div id="xiv-lightbox"><img alt=""></div>
     `;
@@ -5694,7 +5084,6 @@
     state.settingsPanel = state.root.querySelector('[data-panel="settings"]');
     state.diagnosticsPanel = state.root.querySelector('[data-panel="diagnostics"]');
     state.galleryQueuePanel = state.root.querySelector('[data-panel="queue"]');
-    state.linkGrabberPanel = state.root.querySelector('[data-panel="link-grabber"]');
 
     state.root.querySelector('[data-xiv="close"]').addEventListener("click", closeViewer);
     state.root.querySelector('[data-xiv="filter"]').addEventListener("change", (event) => setMediaFilter(event.target.value));
@@ -5703,7 +5092,6 @@
     state.root.querySelector('[data-xiv="theme"]').addEventListener("click", toggleTheme);
     state.root.querySelector('[data-xiv="full"]').addEventListener("click", toggleFullscreen);
     state.root.querySelector('[data-xiv="download"]').addEventListener("click", downloadZip);
-    state.root.querySelector('[data-xiv="link-grabber"]').addEventListener("click", toggleLinkGrabberPanel);
     state.root.querySelector('[data-xiv="favzip"]').addEventListener("click", () => downloadZip("favorites"));
     state.root.querySelector('[data-xiv="links"]').addEventListener("click", exportLinks);
     state.root.querySelector('[data-xiv="auto"]').addEventListener("click", toggleAutoScroll);
@@ -5713,34 +5101,6 @@
     state.galleryQueuePanel.addEventListener("click", (event) => {
       const item = event.target?.closest?.(".xiv-queue-item[data-queue-index]");
       if (item) void jumpToGalleryQueueIndex(item.dataset.queueIndex);
-    });
-    state.linkGrabberPanel.addEventListener("click", async (event) => {
-      const rowButton = event.target?.closest?.("[data-link-row-action][data-link-index]");
-      if (rowButton) {
-        const item = state.grabbedDownloadLinks[Number(rowButton.dataset.linkIndex)];
-        const rowAction = rowButton.dataset.linkRowAction;
-        if (!item) return;
-        if (rowAction === "copy" && await copyCapturedText(item.url)) {
-          rowButton.textContent = "已复制";
-          window.setTimeout(() => { if (rowButton.isConnected) rowButton.textContent = "复制"; }, 900);
-        }
-        if (rowAction === "save") void runCd2Action("save", [item.url], rowButton);
-        if (rowAction === "play") void runCd2Action("play-browser", [item.url], rowButton);
-        return;
-      }
-      const action = event.target?.closest?.("[data-link-action]")?.dataset.linkAction;
-      if (action === "rescan") scanPageDownloadLinks();
-      if (action === "save-all" && state.grabbedDownloadLinks.length) {
-        const button = event.target.closest("[data-link-action='save-all']");
-        void runCd2Action("save", state.grabbedDownloadLinks.map((item) => item.url), button);
-      }
-      if (action === "copy-all" && state.grabbedDownloadLinks.length) {
-        const ok = await copyCapturedText(state.grabbedDownloadLinks.map((item) => item.url).join("\n"));
-        updateStatus(ok ? `已复制 ${state.grabbedDownloadLinks.length} 条链接` : "复制失败");
-      }
-      if (action === "export" && state.grabbedDownloadLinks.length) {
-        downloadTextFile(state.grabbedDownloadLinks.map((item) => item.url).join("\n"), `flowlens-download-links-${state.grabbedDownloadLinks.length}.txt`);
-      }
     });
     state.root.querySelector('[data-xiv="slower"]').addEventListener("click", () => setAutoScrollSpeed(state.autoScrollSpeed - 1));
     state.root.querySelector('[data-xiv="faster"]').addEventListener("click", () => setAutoScrollSpeed(state.autoScrollSpeed + 1));
@@ -5756,8 +5116,6 @@
     state.root.querySelectorAll("[data-setting]").forEach((control) => {
       control.addEventListener("change", onSettingsControlChange);
     });
-    state.settingsPanel.addEventListener("click", onCd2SettingsAction);
-    state.settingsPanel.addEventListener("change", onCd2SettingsChange);
     state.stage.addEventListener("scroll", onScroll, { passive: true });
     state.stage.addEventListener("wheel", cancelViewerPositionRestoreForUser, { passive: true });
     state.stage.addEventListener("touchstart", cancelViewerPositionRestoreForUser, { passive: true });
@@ -5792,11 +5150,9 @@
     });
     state.root.addEventListener("pointerdown", (event) => {
       const queueOpen = state.galleryQueuePanel?.dataset.open === "true";
-      const linksOpen = state.linkGrabberPanel?.dataset.open === "true";
-      if (!queueOpen && !linksOpen) return;
-      if (event.target?.closest?.('[data-panel="queue"], [data-xiv="queue-list"], [data-panel="link-grabber"], [data-xiv="link-grabber"]')) return;
+      if (!queueOpen) return;
+      if (event.target?.closest?.('[data-panel="queue"], [data-xiv="queue-list"]')) return;
       if (state.galleryQueuePanel) state.galleryQueuePanel.dataset.open = "false";
-      if (state.linkGrabberPanel) state.linkGrabberPanel.dataset.open = "false";
     });
     watchSystemTheme();
     syncSettingsPanel();
@@ -5898,15 +5254,13 @@
         const dy = Math.abs(event.clientY - Number(tile.dataset.downY || event.clientY));
         if (dx > 8 || dy > 8) return;
         if (!state.autoScroll && Date.now() - state.lastStageScrollAt < 120 && (dx > 2 || dy > 2)) return;
-        state.lightboxGestureToken = Date.now();
-        openLightbox(Number(tile.dataset.index || index));
+        openSelectedTile(tile);
       });
       tile.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           claimEvent(event);
           if (Date.now() < state.suppressLightboxUntil) return;
-          state.lightboxGestureToken = Date.now();
-          openLightbox(Number(tile.dataset.index || index));
+          openSelectedTile(tile);
         }
       });
       fragment.appendChild(tile);
@@ -6065,7 +5419,7 @@
       else state.nearMediaTiles.delete(tile);
       setTileMediaMounted(tile, mounted, rect);
     }
-    if (state.albumPreviews?.size || state.albumGridLoads?.size) upgradeVisibleAlbumTiles(updates, viewport);
+    if ((state.albumPreviews?.size || state.albumGridLoads?.size) && !isGenericX810114Page()) upgradeVisibleAlbumTiles(updates, viewport);
     pumpVideoPreviewQueue();
   }
 
@@ -6372,6 +5726,16 @@
     state.masonryLayoutTimer = setTimeout(layoutMasonry, delay);
   }
 
+  function openSelectedTile(tile) {
+    const url = tile.dataset.url;
+    if (!url || !tile.isConnected) return;
+    let index = Number(tile.dataset.index);
+    if (state.images[index] !== url) index = state.images.indexOf(url);
+    if (index < 0) return;
+    state.lightboxGestureToken = Date.now();
+    openLightbox(index, 0, tile);
+  }
+
   function onStageCaptureClick(event) {
     if (!isGenericX810114Page() || !state.active) return;
     const tile = event.target?.closest?.(".xiv-tile");
@@ -6383,8 +5747,7 @@
     const dy = Math.abs(event.clientY - Number(tile.dataset.downY || event.clientY));
     if (dx > 8 || dy > 8) return;
     if (!state.autoScroll && Date.now() - state.lastStageScrollAt < 120 && (dx > 2 || dy > 2)) return;
-    state.lightboxGestureToken = Date.now();
-    openLightbox(Number(tile.dataset.index || 0));
+    openSelectedTile(tile);
   }
 
   function positionStorageKey() {
@@ -6524,10 +5887,15 @@
     if (!saved?.lightboxOpen || state.lightbox?.dataset.active === "true" || !state.images.length) return;
     const key = saved.lightboxUrl ? keyForUrl(saved.lightboxUrl) : "";
     let index = key ? state.images.findIndex((url) => keyForUrl(url) === key) : -1;
-    if (index < 0) index = Math.min(Math.max(0, saved.lightboxIndex || saved.index || 0), state.images.length - 1);
+    if (key && index < 0) return;
+    if (index < 0) index = saved.lightboxIndex ?? saved.index ?? 0;
     if (index < 0 || !state.images[index]) return;
+    const expected = state.images[index];
+    const generation = state.collectionGeneration;
+    const token = state.lightbox?.dataset.openToken;
     window.setTimeout(() => {
-      if (!state.active || state.lightbox?.dataset.active === "true") return;
+      if (!state.active || state.lightbox?.dataset.active === "true" || token !== state.lightbox?.dataset.openToken
+        || generation !== state.collectionGeneration || state.images[index] !== expected) return;
       openLightbox(index);
     }, 120);
   }
@@ -6861,11 +6229,27 @@
     });
   }
 
+  function samePhotoVariant(candidate, thumb) {
+    if (candidate === thumb || keyForUrl(candidate) === keyForUrl(thumb)) return true;
+    const identity = raw => {
+      const url = new URL(raw, location.href);
+      // Preserve case-sensitive media IDs and identity query parameters.
+      for (const key of ["name", "format", "width", "height", "w", "h", "quality", "size"]) url.searchParams.delete(key);
+      url.searchParams.sort();
+      const path = url.pathname.replace(/\/(?:thumbnails?|thumbs?|small|large|originals?|previews?|full)\//gi, "/")
+        .replace(/(?:[-_](?:thumb|small|large|preview|original|\d+x\d+))?\.(?:jpg|jpeg|png|webp|avif)$/i, "");
+      return url.host + path + url.search;
+    };
+    try { return identity(candidate) === identity(thumb); } catch { return false; }
+  }
+
   async function chooseLargestImage(candidates, thumbUrl) {
     const sorted = [...new Set(candidates.map((url) => siteAlbumOriginalImageUrl(url)).filter(isFavoriteImageUrl))]
+      .filter(url => samePhotoVariant(url, thumbUrl))
       .sort((a, b) => scoreHighResCandidate(b, thumbUrl) - scoreHighResCandidate(a, thumbUrl))
-      .slice(0, 12);
+      .slice(0, 3);
     if (!sorted.length) return isFavoriteImageUrl(thumbUrl) ? thumbUrl : "";
+    if (sorted.length === 1) return sorted[0];
     const measured = await Promise.all(sorted.map(imageDimensions));
     measured.sort((a, b) => {
       if (b.area !== a.area) return b.area - a.area;
@@ -7216,7 +6600,7 @@
     clearInterval(state.hostOverlayTimer);
     state.hostOverlayObserver = new MutationObserver(records => {
       const selector = ".PhotoView-Portal, [class*='PhotoView' i], [class*='photo-view' i], [class*='ReactPhoto' i], [class*='react-photo' i]";
-      if (state.active && records.some(record => record.target?.matches?.(selector) || [...record.addedNodes].some(node => node.nodeType === 1 && (node.matches?.(selector) || node.querySelector?.(selector))))) closeHostPhotoViewer();
+      if (state.active && records.some(record => !state.root?.contains(record.target) && (record.target?.matches?.(selector) || [...record.addedNodes].some(node => node.nodeType === 1 && (node.matches?.(selector) || node.querySelector?.(selector)))))) closeHostPhotoViewer();
     });
     state.hostOverlayObserver.observe(document.documentElement, {
       childList: true,
@@ -7278,6 +6662,10 @@
     startHostOverlayGuard();
     state.root.dataset.active = "true";
     state.root.dataset.theme = state.theme;
+    // Use the activation from the launch gesture before awaiting a slow API.
+    if (state.settings?.autoFullscreen !== false && !document.fullscreenElement) {
+      try { state.root.requestFullscreen?.()?.catch?.(() => {}); } catch {}
+    }
     if (!isGenericX810114Page()) {
       acquirePageLock();
     }
@@ -7304,13 +6692,6 @@
     }
 
     preconnectVideoSource(state.images.find(isVideoUrl));
-    if (state.settings?.autoFullscreen !== false && !document.fullscreenElement) {
-      try {
-        await state.root.requestFullscreen?.();
-      } catch {
-        // Browsers can reject fullscreen outside a direct user gesture.
-      }
-    }
   }
 
   async function closeViewer() {
@@ -7392,6 +6773,7 @@
     clearTimeout(state.mediaPreloadTimer);
     state.mediaPreloadTimer = setTimeout(() => {
       if (state.lightbox?.dataset.active !== "true" || !state.images.length) return;
+      if (state.lightboxVideoPlayer?.video?.readyState < 3) return;
       const urls = [];
       const seen = new Set();
       // Walk consecutive eligible items, including when the gallery is filtered.
@@ -7468,7 +6850,7 @@
     preview.dataset.sourceUrl = url;
     preview.dataset.albumPreview = "true";
     preview.decoding = "async";
-    preview.referrerPolicy = "no-referrer-when-downgrade";
+    preview.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
     const tile = state.grid?.querySelector(`.xiv-tile[data-index="${state.index}"]`);
     const slot = tile?.dataset.url === url ? tile.querySelector(":scope > img") : null;
     const job = { url, slot, preview, status, pending: null, displayed: null, timer: 0, commit: null };
@@ -7540,7 +6922,8 @@
   }
 
   function loadAlbumOriginal(url, job, commit, retry) {
-    const candidates = [...new Set([url, ...siteAlbumDerivedImageCandidates(url)])];
+    const twitter = /^https:\/\/video-cf\.twimg\.com\/media\//.test(url);
+    const candidates = twitter ? [url, alternateImageUrl(url)] : [...new Set([url, ...siteAlbumDerivedImageCandidates(url)])];
     load(candidates.shift());
     function load(src) {
       const key = keyForUrl(src);
@@ -7552,7 +6935,7 @@
       img.dataset.sourceUrl = url;
       img.decoding = "async";
       img.fetchPriority = job.grid ? "low" : "high";
-      img.referrerPolicy = "no-referrer-when-downgrade";
+      img.referrerPolicy = twitter ? "no-referrer" : "no-referrer-when-downgrade";
       const active = () => job.pending === img && (job.grid ? state.albumGridLoads.get(url) === job : state.albumImageLoad === job);
       const failed = () => {
         if (!active()) return;
@@ -7568,7 +6951,7 @@
         try { await img.decode?.(); } catch { return failed(); }
         if (!active()) return;
         const preview = job.preview?.naturalWidth ? job.preview : job.slot;
-        if (preview?.naturalWidth && img.naturalWidth <= preview.naturalWidth && img.naturalHeight <= preview.naturalHeight) return failed();
+        if (!twitter && preview?.naturalWidth && img.naturalWidth <= preview.naturalWidth && img.naturalHeight <= preview.naturalHeight) return failed();
         clearTimeout(job.timer);
         img.onerror = null;
         commit(img);
@@ -7584,12 +6967,15 @@
 
   function scheduleLightboxHighResUpgrade(index, thumbUrl, openToken) {
     clearTimeout(state.highResResolveTimer);
-    if (!thumbUrl || isVideoUrl(thumbUrl)) return;
+    if (!thumbUrl || isVideoUrl(thumbUrl) || isGenericX810114Page()) return;
+    const key = keyForUrl(thumbUrl);
+    if (!state.highResByImage.has(key) && !state.detailByImage.has(key) && !state.photoShowByImage.has(key) && !isDetailPhotoPage(thumbUrl)) return;
+    const current = () => state.lightbox?.dataset.active === "true" && state.images[state.index] === thumbUrl && state.lightbox.dataset.openToken === openToken;
     state.highResResolveTimer = setTimeout(async () => {
-      if (state.lightbox?.dataset.active !== "true" || state.index !== index || state.lightbox.dataset.openToken !== openToken) return;
+      if (!current()) return;
       const highResUrl = await resolveHighResUrl(thumbUrl, true);
       if (!highResUrl || highResUrl === thumbUrl) return;
-      if (state.lightbox?.dataset.active !== "true" || state.index !== index || state.lightbox.dataset.openToken !== openToken) return;
+      if (!current()) return;
       if (isVideoUrl(highResUrl)) {
         setLightboxVideo(highResUrl);
       } else {
@@ -7600,7 +6986,7 @@
         updateFavoriteButton(highResUrl, thumbUrl);
       }
       scheduleLightboxMediaPreload(index);
-    }, state.highResByImage.has(keyForUrl(thumbUrl)) ? 40 : 420);
+    }, state.highResByImage.has(key) ? 0 : 100);
   }
 
   function clearVideoTransition() {
@@ -7674,7 +7060,7 @@
   }
 
   function showVideoLoading(player) {
-    if (player.video.readyState >= 2) return;
+    if (player.video.readyState >= 2 && !player.video.error) return;
     const loading = document.createElement("div");
     loading.className = "xiv-video-loading";
     const label = document.createElement("span");
@@ -7692,12 +7078,13 @@
     player.video.addEventListener("canplay", ready, { once: true });
     player.video.addEventListener("error", () => {
       if (state.lightboxVideoPlayer === player && player.video.dataset.flSourceFailed === "true") {
-        label.textContent = "暂时无法播放";
+        label.textContent = "加载失败，点此重试";
       }
     });
   }
 
-  async function openLightbox(index, direction = 0) {
+  async function openLightbox(index, direction = 0, selectedTile = null) {
+    if (!Number.isInteger(index) || !state.images[index]) return;
     if (isGenericX810114Page() && Date.now() - state.lightboxGestureToken > 500) {
       closeHostPhotoViewer();
       return;
@@ -7737,10 +7124,29 @@
         if (isVideoUrl(tile.dataset.url || "")) setTileMediaMounted(tile, false);
       });
     }
-    if (isSiteAlbumImageUrl(thumbUrl) && /\/photos\d*\//i.test(thumbUrl)) {
+    if (state.albumPreviews.has(thumbUrl) || (isSiteAlbumImageUrl(thumbUrl) && /\/photos\d*\//i.test(thumbUrl))) {
       showAlbumImage(thumbUrl);
       scheduleLightboxMediaPreload(index);
       return;
+    }
+    const cover = state.parkFeed?.pending.get(thumbUrl);
+    if (cover?.isConnected && cover.querySelector("img")?.src === thumbUrl) {
+      // A changed feed may no longer contain this exact card. Read only its
+      // own native hover preview; never open a page link or a neighbouring post.
+      const preview = () => cover.querySelector("video.preview")?.src?.split("#")[0];
+      let src = preview();
+      if (!src && typeof PointerEvent === "function") {
+        cover.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+        src = preview();
+        cover.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+      }
+      if (isVideoUrl(src)) {
+        promoteParkCover(state.parkFeed, thumbUrl, src);
+        if (state.images[index] === src) {
+          scheduleLightboxMediaPreload(index);
+          return;
+        }
+      }
     }
     if (isVideoUrl(thumbUrl)) {
       setLightboxVideo(thumbUrl, transition);
@@ -7748,10 +7154,17 @@
       scheduleLightboxMediaPreload(index);
       return;
     } else {
+      const shown = state.lightbox.querySelector(":scope > img");
+      // Reusing a still-decoding img leaves the previous photo visible on slow networks.
+      if (shown && shown.dataset.sourceUrl !== thumbUrl) shown.remove();
       const img = ensureLightboxImage();
       img.dataset.xivCanZoom = "false";
+      img.fetchPriority = "high";
       img.addEventListener("load", () => updateLightboxZoomHint(img), { once: true });
-      setImageSourceWithFallback(img, thumbUrl);
+      const preview = selectedTile?.querySelector(":scope > img");
+      const cached = preview?.complete && preview.naturalWidth && preview.dataset.sourceUrl === thumbUrl
+        && preview.currentSrc === alternateImageUrl(thumbUrl) ? preview.currentSrc : "";
+      setImageSourceWithFallback(img, cached || thumbUrl);
       updateFavoriteButton(thumbUrl);
     }
     state.root.dataset.lightboxActive = "true";
@@ -8416,7 +7829,10 @@
 
   function nextVideosForPreload(current) {
     const urls = new Set();
-    for (let step = 1; step < state.images.length && urls.size < VIDEO_PRELOAD_AHEAD; step += 1) {
+    const limited = navigator.connection?.saveData || /^(?:slow-)?2g$/.test(navigator.connection?.effectiveType || "");
+    if (limited) return [];
+    const limit = window.innerWidth <= 820 || navigator.connection?.effectiveType === "3g" ? 1 : VIDEO_PRELOAD_AHEAD;
+    for (let step = 1; step < state.images.length && urls.size < limit; step += 1) {
       const index = (state.index + step) % state.images.length;
       const url = state.images[index];
       if (!isVideoUrl(url) || !mediaMatchesFilter(url)) continue;
@@ -8548,7 +7964,7 @@
       if (!frame) updateLightboxZoomHint(video);
     };
     if (video.readyState >= 1) resume();
-    else video.addEventListener("loadedmetadata", resume);
+    else video.addEventListener("loadedmetadata", resume, { once: true });
     if (frame) {
       for (const name of ["timeupdate", "pause", "seeked"]) video.addEventListener(name, () => rememberVideoTime(video));
       video.addEventListener("ended", () => {
@@ -8842,12 +8258,15 @@
     claimEvent(event);
     if (Date.now() < state.lightboxSuppressClickUntil) return;
     if (event.target?.closest?.(".xiv-image-status")) {
+      state.lightboxGestureToken = Date.now();
       openLightbox(state.index);
       return;
     }
     if (event.target?.closest?.(".xiv-video-loading") || (event.target === state.lightbox && state.videoLoading)) {
       const video = state.lightboxVideoPlayer?.video;
-      if (video?.paused) requestVideoPlayback(video, true);
+      if (video?.dataset.flSourceFailed === "true") {
+        setLightboxVideo(state.images[state.index]);
+      } else if (video?.paused) requestVideoPlayback(video, true);
       return;
     }
     if (event.target?.closest?.(".xiv-lightbox-zoom")) {
@@ -9106,11 +8525,6 @@
       showAdjacentImage(event.key === "ArrowRight" ? 1 : -1);
       return;
     }
-    if (!isTyping && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "m") {
-      claimEvent(event);
-      if (!event.repeat) toggleLinkGrabberPanel();
-      return;
-    }
     const queuePrevKey = event.key === "ArrowLeft";
     const queueNextKey = event.key === "ArrowRight";
     if (!isTyping && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && (queuePrevKey || queueNextKey)) {
@@ -9121,7 +8535,7 @@
     }
     if (event.key === "Escape") {
       claimEvent(event);
-      const openPanel = [state.galleryQueuePanel, state.linkGrabberPanel, state.settingsPanel, state.diagnosticsPanel]
+      const openPanel = [state.galleryQueuePanel, state.settingsPanel, state.diagnosticsPanel]
         .find((panel) => panel?.dataset.open === "true");
       if (openPanel) openPanel.dataset.open = "false";
       else if (state.lightbox?.dataset.active === "true") closeLightbox();
@@ -9240,6 +8654,7 @@
     const adapters = [];
     if (isGenericX810114Page()) adapters.push("x.810114 通用页");
     if (isX810114ProfilePage()) adapters.push("x.810114 主页队列");
+    if (state.parkFeed) adapters.push("FLJ 封面与视频");
     if (isXchinaPhotoUrl(state.galleryQueueCurrentUrl || location.href)) adapters.push("xchina 图库");
     if (isPhotoGalleryPage(state.galleryQueueCurrentUrl || location.href)) adapters.push("分页图库");
     if (isPornpicsGalleryPage(state.galleryQueueCurrentUrl || location.href)) adapters.push("PornPics 图集");

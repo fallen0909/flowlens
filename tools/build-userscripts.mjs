@@ -42,7 +42,6 @@ function header({ name, namespace, description, output, sources }) {
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
-// @grant        GM_openInTab
 // @connect      localhost
 // @connect      127.0.0.1
 // @connect      self
