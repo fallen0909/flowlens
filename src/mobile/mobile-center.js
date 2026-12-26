@@ -68,7 +68,7 @@
   function centerNow(force = false) {
     const lb = lightbox();
     const img = currentImage();
-    if (!lb || !img || lb.dataset.zoom !== "actual") return;
+    if (!lb || !img || lb.dataset.zoom !== "actual" || lb.dataset.pinchZoom === "true") return;
     if (lb.dataset.dragging === "true" || lb.dataset.flDragging === "true") return;
     const openToken = lb.dataset.openToken;
     const source = imageKey(img);

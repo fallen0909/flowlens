@@ -86,4 +86,41 @@ function setup() {
   assert.equal(timers.size, 1);
   assert.equal([...timers.values()][0].delay, 8000);
 }
-console.log("PASS in-player first-frame fallback, signed query, progress, cancellation, data saver and grid background");
+{
+  const {context, start, primary, requests, timers} = setup();
+  context.window.innerWidth = 390;
+  context.navigator.connection.saveData = true;
+  start();
+  const request = requests.get(primary);
+  let now = request.startedAt;
+  context.Date.now = () => now;
+  for (let i = 0; i < 6; i++) {
+    const id = Number(primary.dataset.loadTimer);
+    const timer = timers.get(id);
+    timers.delete(id);
+    now += timer.delay;
+    request.progressAt = now - 500;
+    timer.fn();
+    assert.equal(request.index, 0, "ongoing mobile transfer must survive the old 30s deadline");
+  }
+  now += 16000;
+  timers.get(Number(primary.dataset.loadTimer)).fn();
+  assert.equal(request.index, 1, "an actual stall still switches source");
+}
+{
+  const {context, start, primary, requests} = setup();
+  context.window.innerWidth = 390;
+  context.videoSourceCandidates = () => [url];
+  context.updateStatus = () => {};
+  start();
+  primary.currentTime = 92.3;
+  primary.dataset.played = "true";
+  primary.error = {code: 2};
+  assert.equal(context.advanceVideoSource(primary), true);
+  const request = requests.get(primary);
+  assert.equal(request.resumeAt, 92.3);
+  assert.equal(primary.dataset.sourceAttempt, "2");
+  assert.equal(context.advanceVideoSource(primary), false, "network retry is bounded");
+  assert.equal(primary.dataset.flSourceFailed, "true");
+}
+console.log("PASS mobile startup progress, range interruption, first-frame fallback, cancellation and data saver");

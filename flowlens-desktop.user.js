@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens desktop
 // @namespace    local.flowlens.desktop
-// @version      2.0.35
+// @version      2.0.36
 // @description  FlowLens desktop release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.35";
+  const VERSION = "2.0.36";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-26", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -1594,6 +1594,7 @@
     highResResolveTimer: 0,
     mediaPreloadCache: new Map(),
     lightboxDrag: null,
+    lightboxPinch: null,
     lightboxSuppressClickUntil: 0,
     lastStageScrollAt: 0,
     masonryLayoutTimer: 0,
@@ -1613,6 +1614,7 @@
     lastDownloadScope: "all",
     collectionBase: "",
     x810114ApiMode: false,
+    cosluna: null,
     parkDirectory: location.hostname === "flj-park.com" && /^\/creators\/?$/.test(location.pathname),
     parkAuthors: null,
     parkDirectoryContext: null,
@@ -2056,6 +2058,7 @@
       cursor: default;
     }
     #xiv-lightbox[data-zoom="actual"] {
+      touch-action: none;
       display: block;
       scroll-behavior: auto;
     }
@@ -2273,6 +2276,11 @@
       const path = parsed.pathname;
       const current = new URL(location.href);
       if (/\.(?:avif|gif|jpe?g|png|webp|mp4|webm|mov|m4v)$/i.test(path)) return false;
+      if (current.hostname === "cosluna.com") {
+        const locale = current.pathname.match(/^\/(zh|ja|ko)\//)?.[1] || "";
+        const album = path.match(/^\/(?:(zh|ja|ko)\/)?albums\/[^/]+\/?$/);
+        return parsed.origin === current.origin && !!album && (album[1] || "") === locale;
+      }
       if (host === "flj-park.com" && current.origin === parsed.origin) {
         return path === "/" && /^[a-f0-9]{8}$/i.test(parsed.searchParams.get("code") || "");
       }
@@ -2610,6 +2618,7 @@
   }
 
   function refreshGalleryQueue(doc = state.galleryDocument || document, base = state.galleryDocumentUrl || location.href) {
+    if (location.hostname === "cosluna.com" && initCoslunaQueue()) return;
     if (state.parkDirectory) return refreshParkCreators();
     if (location.hostname === "flj-park.com" && location.pathname === "/") return;
     // Pagination can add media, but must not replace the current group's navigation.
@@ -2672,7 +2681,7 @@
   }
 
   function rebuildGalleryQueueFromVisiblePage() {
-    if (state.parkDirectory || state.parkAuthors) return;
+    if (state.cosluna || state.parkDirectory || state.parkAuthors) return;
     const visibleDocument = state.galleryDocument || document;
     const visibleBase = state.galleryDocumentUrl || location.href;
     rememberGalleryQueueTitles(visibleDocument, visibleBase);
@@ -2829,7 +2838,8 @@
     const index = state.galleryQueueIndex >= 0 ? state.galleryQueueIndex + 1 : 0;
     state.root?.querySelectorAll('[data-xiv="prev-set"], [data-xiv="next-set"]').forEach((button) => {
       const label = button.dataset.xiv === "prev-set" ? "上一组" : "下一组";
-      const canSwitch = hasQueue || (state.parkAuthors && !state.parkAuthors.done) || (canLoadCreators && button.dataset.xiv === "next-set");
+      const canPage = state.cosluna && (button.dataset.xiv === "next-set" ? state.cosluna.next : state.cosluna.previous);
+      const canSwitch = hasQueue || !!canPage || (state.parkAuthors && !state.parkAuthors.done) || (canLoadCreators && button.dataset.xiv === "next-set");
       const disabled = !canSwitch && !allowRefreshClick;
       if (button.disabled !== disabled) button.disabled = disabled;
       const enabled = canSwitch ? "true" : "false";
@@ -3147,6 +3157,7 @@
       return false;
     }
 
+    if (state.cosluna) return loadCoslunaAlbum(targetUrl);
     if (state.parkDirectory || state.parkAuthors) return loadParkCreatorInPlace(targetUrl);
     if (isSelfieGalleryQueueUrl(targetUrl)) {
       return loadSelfieGalleryQueueTargetInPlace(targetUrl);
@@ -3430,6 +3441,14 @@
   }
 
   async function navigateGalleryQueue(delta) {
+    if (state.cosluna) {
+      const cursor = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
+      const index = galleryQueueIndexForUrl(state.galleryQueue, cursor);
+      const page = delta > 0 ? state.cosluna.next : state.cosluna.previous;
+      if (page && index >= 0 && !state.galleryQueue[index + delta]) {
+        return extendCoslunaQueue(page, delta, cursor);
+      }
+    }
     if (state.parkAuthors) {
       const authors = state.parkAuthors;
       const cursor = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
@@ -4266,6 +4285,148 @@
       pairs.set(poster, pairs.has(poster) && pairs.get(poster) !== src ? "" : src);
     }
     return pairs;
+  }
+
+  // Cosluna lists link each album twice, alongside taxonomy and locale links.
+  function readCoslunaList(doc, base) {
+    const urls = new Set();
+    for (const link of doc.querySelectorAll("main a[href]")) {
+      const href = absoluteUrl(link.getAttribute("href"), base);
+      if (!isQueueCandidateUrl(href)) continue;
+      const parsed = new URL(href);
+      const url = parsed.origin + parsed.pathname;
+      const img = link.querySelector("img");
+      const title = img?.alt || link.textContent.trim();
+      if (title && !state.galleryQueueTitles.has(url)) state.galleryQueueTitles.set(url, title.slice(0, 120));
+      const cover = img && absoluteUrl(img.getAttribute("src"), base);
+      if (cover && /^https?:/i.test(cover)) state.galleryQueueCovers.set(url, cover);
+      urls.add(url);
+    }
+    const path = new URL(base).pathname;
+    const number = Number(path.match(/\/page\/(\d+)\/?$/)?.[1] || 1);
+    const root = path.replace(/page\/\d+\/?$/, "");
+    const pages = new Set([...doc.querySelectorAll("main nav a[href]")]
+      .map(link => absoluteUrl(link.getAttribute("href"), base)));
+    const page = n => {
+      const url = new URL(root + (n > 1 ? "page/" + n + "/" : ""), base).href;
+      return n >= 1 && pages.has(url) ? url : "";
+    };
+    return { urls: [...urls], previous: page(number - 1), next: page(number + 1) };
+  }
+
+  function initCoslunaQueue() {
+    if (state.cosluna) return true;
+    const current = location.origin + location.pathname;
+    const detail = isQueueCandidateUrl(current);
+    const list = readCoslunaList(document, location.href);
+    if (!list.urls.length && !detail) return false;
+    if (detail) {
+      // Prefer the clicked directory order over unrelated album suggestions.
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("flowlens-cosluna-list") || "null");
+        if (saved?.target === current && Date.now() - saved.time < 300000 && Array.isArray(saved.urls)
+          && saved.urls.includes(current) && saved.urls.every(isQueueCandidateUrl)) {
+          list.urls = saved.urls;
+          const locale = current.split("/albums/")[0] + "/";
+          for (const key of ["previous", "next"]) {
+            const url = saved[key] && new URL(saved[key]);
+            if (url && url.href.startsWith(locale) && !url.search && !url.hash
+              && /^(?:[a-z-]+\/[^/]+\/)?(?:page\/\d+\/)?$/.test(url.href.slice(locale.length))) list[key] = url.href;
+          }
+          for (const [url, title] of saved.titles || []) {
+            if (list.urls.includes(url) && typeof title === "string") state.galleryQueueTitles.set(url, title);
+          }
+        }
+      } catch {}
+      if (!list.urls.includes(current)) list.urls.unshift(current);
+      state.galleryQueueTitles.set(current, pageTitleFromDocument(document, current));
+    } else {
+      document.addEventListener("click", event => {
+        const target = event.target.closest?.("main a[href]")?.href;
+        if (!list.urls.includes(target)) return;
+        const titles = list.urls.map(url => [url, state.galleryQueueTitles.get(url)]);
+        try {
+          sessionStorage.setItem("flowlens-cosluna-list", JSON.stringify({ ...list, titles, target, time: Date.now() }));
+        } catch {}
+      }, true);
+    }
+    state.cosluna = { start: detail ? current : list.urls[0], previous: list.previous, next: list.next };
+    state.galleryQueue = list.urls.slice();
+    state.galleryQueueIndex = list.urls.indexOf(state.cosluna.start);
+    syncGalleryQueueButtons();
+    return true;
+  }
+
+  async function coslunaDocument(url, signal) {
+    if (new URL(url).origin !== location.origin) throw new Error("图集地址无效");
+    if (url === location.origin + location.pathname) return document;
+    const deadline = typeof AbortSignal.any === "function" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : signal;
+    const response = await fetch(url, { signal: deadline, credentials: "same-origin", mode: "same-origin" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute("href");
+    if (canonical && new URL(canonical, url).pathname !== new URL(url).pathname) throw new Error("图集地址不匹配");
+    return doc;
+  }
+
+  async function extendCoslunaQueue(page, delta, cursor) {
+    const { signal, isCurrent } = beginGalleryNavigation();
+    const request = ++state.gallerySwitchGeneration;
+    state.pendingGalleryUrl = "";
+    updateStatus("正在加载更多图集…");
+    try {
+      const doc = await coslunaDocument(page, signal);
+      if (!isCurrent() || request !== state.gallerySwitchGeneration) return;
+      const list = readCoslunaList(doc, page);
+      const seen = new Set(state.galleryQueue);
+      const added = list.urls.filter(url => !seen.has(url));
+      if (!added.length) throw new Error();
+      if (delta > 0) {
+        state.galleryQueue.push(...added);
+        state.cosluna.next = list.next;
+      } else {
+        state.galleryQueue.unshift(...added);
+        state.cosluna.previous = list.previous;
+      }
+      state.galleryQueueIndex = galleryQueueIndexForUrl(state.galleryQueue, activeGalleryQueueUrl());
+      syncGalleryQueueButtons();
+      return switchGalleryTarget(state.galleryQueue[state.galleryQueue.indexOf(cursor) + delta]);
+    } catch {
+      if (isCurrent()) updateStatus("图集列表暂时无法读取，已保留当前组");
+    }
+  }
+
+  async function loadCoslunaAlbum(target) {
+    const { signal, isCurrent } = beginGalleryNavigation();
+    const doc = await coslunaDocument(target, signal);
+    if (!isCurrent()) return false;
+    const urls = new Set();
+    for (const media of doc.querySelectorAll("article.prose-gallery :is(img, video, video source)")) {
+      const url = absoluteUrl(media.getAttribute("data-src") || media.getAttribute("src"), target);
+      if (/^https?:\/\//i.test(url) && MEDIA_EXT.test(url)) urls.add(url);
+    }
+    if (!urls.size) return false;
+    if (state.images.length) saveViewerPosition();
+    closeLightbox(false);
+    stopGenericObserver();
+    clearTimeout(state.restoreTimer);
+    clearTimeout(state.positionSaveTimer);
+    state.restorePosition = null;
+    resetCollection();
+    state.galleryQueueCurrentUrl = state.collectionBase = target;
+    state.galleryQueueCurrentTitle = pageTitleFromDocument(doc, target);
+    state.galleryQueueTitles.set(target, state.galleryQueueCurrentTitle);
+    state.galleryQueueIndex = state.galleryQueue.indexOf(target);
+    state.fetchedPages.add(target);
+    state.pageUrls.add(target);
+    for (const url of urls) addImage(url);
+    state.stage.scrollTop = 0;
+    renderImages();
+    syncGalleryQueueButtons();
+    updateStatus("已加载 " + state.images.length + " 项");
+    window.dispatchEvent(new CustomEvent("flowlens:page-url-changed", { detail: { url: target } }));
+    return true;
   }
 
   // A native directory click navigates to a new document. Pass the order to
@@ -5560,7 +5721,8 @@
   const videoSourceRequests = new WeakMap();
   function setVideoSourceWithFallback(video, url, autoplay = false) {
     const sources = video.dataset.allowFallback === "false" ? [url] : videoSourceCandidates(url);
-    const request = { sources, index: 0, autoplay, profile: location.hostname === "x.810114.xyz" && sources.length > 1 };
+    const mobile = window.innerWidth <= 820 || !!window.matchMedia?.("(pointer: coarse)")?.matches;
+    const request = { sources, index: 0, autoplay, mobile, profile: location.hostname === "x.810114.xyz" && sources.length > 1 };
     delete video.dataset.played;
     videoSourceRequests.set(video, request);
     loadVideoSourceAttempt(video, request);
@@ -5627,7 +5789,10 @@
     const start = () => {
       if (!valid()) { cancel(); return; }
       const idle = Date.now() - (request.progressAt || request.startedAt);
-      if (idle < 1200) { timer = window.setTimeout(start, 1200 - idle); return; }
+      // A range request for a long clip may pause between metadata and the
+      // first frame. Give an active mobile transfer time before racing a CDN.
+      const grace = request.mobile && request.progressAt ? 4000 : 1200;
+      if (idle < grace) { timer = window.setTimeout(start, grace - idle); return; }
       spare = createVideoElement(player.url, { preload: "auto", deferSource: true, loop: false });
       spare.style.display = "none";
       spare.dataset.sourceAttempt = "1";
@@ -5643,13 +5808,14 @@
 
   function armVideoSourceTimeout(video, request) {
     clearTimeout(Number(video.dataset.loadTimer || 0));
-    if (video.readyState >= 2 || request.sources.length < 2) return;
+    const mobilePlayback = request.mobile && request.autoplay && state.lightboxVideoPlayer?.video === video;
+    if (video.readyState >= 2 || (request.sources.length < 2 && !mobilePlayback)) return;
     prepareVideoBackup(video, request);
     const index = request.index;
     const stillLoading = () => videoSourceRequests.get(video) === request && request.index === index
       && video.isConnected && video.readyState < 2 && video.dataset.played !== "true";
     const elapsed = Date.now() - request.startedAt;
-    if (request.profile) {
+    if (request.profile || mobilePlayback) {
       // A slow first byte is common on the profile CDN. Count idle time, not
       // download duration. Errors still move to the next host immediately.
       const idleLimit = index === 0 ? 8000 : 6000;
@@ -5657,7 +5823,9 @@
         if (!stillLoading()) return;
         const now = Date.now();
         const idle = now - (request.progressAt || request.startedAt);
-        const remaining = Math.min(idleLimit - idle, 30000 - (now - request.startedAt));
+        const remaining = mobilePlayback
+          ? (request.progressAt || index > 0 || request.sources.length === 1 ? 15000 : idleLimit) - idle
+          : Math.min(idleLimit - idle, 30000 - (now - request.startedAt));
         if (remaining > 0) {
           video.dataset.loadTimer = String(window.setTimeout(checkIdle, remaining));
         } else {
@@ -5695,6 +5863,14 @@
     }
     clearTimeout(Number(video.dataset.loadTimer || 0));
     if (request.index + 1 >= request.sources.length) {
+      // A disrupted range transfer can be resumed even for single-source clips.
+      // Retry only MEDIA_ERR_NETWORK, never decode failures or explicit aborts.
+      if (request.mobile && request.autoplay && state.lightboxVideoPlayer?.video === video
+        && video.error?.code === 2 && !request.networkRetried) {
+        request.networkRetried = true;
+        loadVideoSourceAttempt(video, request);
+        return true;
+      }
       video.dataset.flSourceFailed = "true";
       video.dataset.flPlaybackBlocked = "true";
       if (state.lightboxVideoPlayer?.video === video) {
@@ -5777,7 +5953,7 @@
     video.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
     video.addEventListener("loadedmetadata", () => {
       const request = videoSourceRequests.get(video);
-      if (request?.profile || request?.backup) request.progressAt = Date.now();
+      if (request?.profile || request?.mobile || request?.backup) request.progressAt = Date.now();
       if (request?.resumeAt > 0 && request.resumeAt < video.duration) {
         try { video.currentTime = request.resumeAt; } catch {}
       }
@@ -6988,7 +7164,12 @@
         saveViewerPosition();
         cancelAnimationFrame(state.renderFrame);
         state.renderFrame = 0;
-      } else { scheduleRenderQueue(); scheduleTileMediaReconcile(); pumpVideoPreviewQueue(); }
+      } else {
+        scheduleRenderQueue();
+        scheduleTileMediaReconcile();
+        pumpVideoPreviewQueue();
+        if (state.lightbox?.dataset.active === "true") scheduleLightboxMediaPreload();
+      }
     });
     state.root.addEventListener("pointerdown", (event) => {
       const queueOpen = state.galleryQueuePanel?.dataset.open === "true";
@@ -8572,7 +8753,7 @@
     state.galleryQueueCurrentUrl = normalizedPageUrl(sourceUrl);
     state.collectionBase = sourceUrl;
     state.galleryQueueCurrentTitle = pageTitleFromDocument(sourceDoc, sourceUrl);
-    if (!state.parkDirectory) startViewerPositionRestore();
+    if (!state.parkDirectory && !state.cosluna) startViewerPositionRestore();
     closeHostPhotoViewer();
     state.active = true;
     state.suppressLightboxUntil = Date.now() + 120;
@@ -8588,6 +8769,11 @@
       acquirePageLock();
     }
 
+    if (state.cosluna) {
+      const target = state.cosluna.start;
+      await switchGalleryTarget(target, "正在加载图集…");
+      return;
+    }
     if (location.hostname === "flj-park.com" && location.pathname === "/") {
       startParkAuthors();
     }
@@ -8705,6 +8891,9 @@
     state.mediaPreloadTimer = setTimeout(() => {
       if (state.lightbox?.dataset.active !== "true" || !state.images.length) return;
       if (state.lightboxVideoPlayer?.video?.readyState < 3) return;
+      if (state.videoPreloads && !state.lightboxVideoPlayer && !isVideoUrl(state.images[centerIndex])) {
+        preloadVideoAfterPhoto(centerIndex);
+      }
       const urls = [];
       const seen = new Set();
       // Walk consecutive eligible items, including when the gallery is filtered.
@@ -9021,6 +9210,7 @@
       return;
     }
     if (state.gridVideoIntent) clearGridVideoIntent(normalizeMediaUrl(state.images[index]));
+    if (state.lightboxPinch || state.lightboxDrag) endLightboxDrag();
     const transition = beginVideoTransition(index, direction);
     cancelAlbumImageLoad();
     if (state.renderFrame) {
@@ -9033,6 +9223,7 @@
     const openToken = `${Date.now()}:${index}:${Math.random()}`;
     state.lightbox.dataset.openToken = openToken;
     state.lightbox.dataset.zoom = "fit";
+    delete state.lightbox.dataset.pinchZoom;
     delete state.lightbox.dataset.wheelZoom;
     state.lightbox.querySelectorAll(":scope > img, :scope > video").forEach((media) => {
       delete media.dataset.xivWheelBaseWidth;
@@ -9123,7 +9314,7 @@
   }
 
   function lightboxArrows() {
-    return `<button class="xiv-lightbox-zoom" type="button" title="放大（之后可滚轮缩放、拖动查看）">${zoomInIcon()}</button><button class="xiv-lightbox-fav" type="button" title="\u6536\u85cf">${heartIcon()}</button><button class="xiv-lightbox-close" type="button" title="关闭">${closeIcon()}</button><button class="xiv-lightbox-arrow" type="button" data-side="left" aria-label="上一张"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button><button class="xiv-lightbox-arrow" type="button" data-side="right" aria-label="下一张"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>`;
+    return `<button class="xiv-lightbox-zoom" type="button" title="放大（之后可双指或滚轮缩放、拖动查看）">${zoomInIcon()}</button><button class="xiv-lightbox-fav" type="button" title="\u6536\u85cf">${heartIcon()}</button><button class="xiv-lightbox-close" type="button" title="关闭">${closeIcon()}</button><button class="xiv-lightbox-arrow" type="button" data-side="left" aria-label="上一张"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button><button class="xiv-lightbox-arrow" type="button" data-side="right" aria-label="下一张"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>`;
   }
 
   function ensureLightboxChrome() {
@@ -9793,7 +9984,7 @@
     const urls = new Set();
     const limited = navigator.connection?.saveData || /^(?:slow-)?2g$/.test(navigator.connection?.effectiveType || "");
     if (limited) return [];
-    const limit = window.location?.hostname === "x.810114.xyz" || window.innerWidth <= 820
+    const limit = !current || window.location?.hostname === "x.810114.xyz" || window.innerWidth <= 820
       || navigator.connection?.effectiveType === "3g" ? 1 : VIDEO_PRELOAD_AHEAD;
     for (let step = 1; step < state.images.length && urls.size < limit; step += 1) {
       const index = (state.index + step) % state.images.length;
@@ -9807,6 +9998,24 @@
     return [...urls];
   }
 
+  function preloadVideoAfterPhoto(index) {
+    if (state.index !== index || document.visibilityState === "hidden" || state.lightbox?.dataset.active !== "true") return;
+    const [next] = nextVideosForPreload("");
+    for (const url of state.videoPreloads.keys()) {
+      if (url !== next) discardVideoPreload(url);
+    }
+    if (!next || state.videoPreloads.has(next)) return;
+    // Keep the current original at high priority. During rapid swipes the
+    // lightbox timer is cancelled before any speculative video is requested.
+    const token = state.lightbox.dataset.openToken;
+    state.mediaPreloadTimer = setTimeout(() => {
+      if (state.lightbox?.dataset.active !== "true" || state.lightbox.dataset.openToken !== token
+        || state.index !== index || state.lightboxVideoPlayer || document.visibilityState === "hidden"
+        || state.videoPreloads.has(next) || nextVideosForPreload("")[0] !== next) return;
+      startVideoPreload(next);
+    }, 160);
+  }
+
   function preloadNextVideos(player) {
     const { video } = player;
     if (state.lightboxVideoPlayer !== player || !video.isConnected || video.paused || video.seeking
@@ -9814,12 +10023,19 @@
       || state.lightbox?.dataset.active !== "true") return;
     const connection = navigator.connection;
     if (connection?.saveData || /^(?:slow-)?2g$/.test(connection?.effectiveType || "")) return;
-    if (video.readyState < 4) {
+    let capacity = VIDEO_PRELOAD_CONCURRENCY;
+    const mobileLongClip = videoSourceRequests.get(video)?.mobile && video.duration >= 30;
+    if (video.readyState < 4 || mobileLongClip) {
       const time = video.currentTime;
-      const ahead = Math.min(3, Math.max(0, video.duration - time));
+      const remaining = Math.max(0, video.duration - time);
+      const ahead = Math.min(mobileLongClip ? 5 : 1.25, remaining);
       let buffered = false;
       for (let i = 0; i < video.buffered.length; i += 1) {
         if (video.buffered.start(i) <= time && video.buffered.end(i) >= time + ahead) {
+          if (video.buffered.end(i) < time + Math.min(3, remaining)) {
+            if (state.videoPreloads.size) return;
+            capacity = 1;
+          }
           buffered = true;
           break;
         }
@@ -9829,7 +10045,7 @@
     let loading = 0;
     for (const entry of state.videoPreloads.values()) if (entry.player.video.readyState < 2) loading += 1;
     for (const url of player.upcoming) {
-      if (loading >= VIDEO_PRELOAD_CONCURRENCY) break;
+      if (loading >= capacity) break;
       if (state.videoPreloads.has(url) || player.preloadFailures.has(url)) continue;
       startVideoPreload(url);
       loading += 1;
@@ -9943,11 +10159,14 @@
     }
     const warm = () => preloadNextVideos(player);
     video.addEventListener("playing", warm);
+    video.addEventListener("progress", warm);
     video.addEventListener("timeupdate", warm);
     const yieldBandwidth = () => {
       if (state.lightboxVideoPlayer !== player || video.readyState >= 3) return;
       for (const [url, entry] of state.videoPreloads) {
-        if (entry.player.video.readyState < 2) discardVideoPreload(url);
+        if (entry.player.video.readyState < 2 || (videoSourceRequests.get(video)?.mobile && video.duration >= 30)) {
+          discardVideoPreload(url);
+        }
       }
     };
     for (const name of ["waiting", "seeking"]) video.addEventListener(name, yieldBandwidth);
@@ -9956,9 +10175,9 @@
     const request = videoSourceRequests.get(video);
     if (request) {
       // Do not let an old background timer consume the user's startup budget.
-      if (request.profile && !request.autoplay && video.readyState < 2) {
+      if ((request.profile || request.mobile) && !request.autoplay && video.readyState < 2) {
         request.startedAt = Date.now();
-        request.progressAt = 0;
+        request.progressAt = request.mobile && (request.progressAt || video.readyState >= 1) ? request.startedAt : 0;
       }
       // Reuse the actual buffer, including a request still in flight. Changing
       // src or calling load() here would discard the buffered first frame.
@@ -10114,7 +10333,7 @@
     button.dataset.active = active ? "true" : "false";
     button.title = active
       ? `恢复适应屏幕（当前 ${percent}%）`
-      : "放大（之后可滚轮缩放、拖动查看）";
+      : "放大（之后可双指或滚轮缩放、拖动查看）";
     button.setAttribute("aria-label", button.title);
     const wanted = active ? "out" : "in";
     if (button.dataset.zoomIcon !== wanted) {
@@ -10191,6 +10410,7 @@
     const zoomed = state.lightbox.dataset.zoom === "actual";
     if (zoomed) {
       state.lightbox.dataset.zoom = "fit";
+      delete state.lightbox.dataset.pinchZoom;
       delete state.lightbox.dataset.wheelZoom;
       state.lightbox.scrollTo?.({ top: 0, left: 0, behavior: "auto" });
     } else {
@@ -10260,15 +10480,62 @@
     closeLightbox();
   }
 
+  function beginImagePinch(event, media) {
+    const box = state.lightbox;
+    const drag = state.lightboxDrag;
+    if (!drag?.touch || drag.pointerId === event.pointerId) return false;
+    claimEvent(event);
+    if (state.lightboxPinch) return true;
+    const rect = media.getBoundingClientRect();
+    if (!rect.width || !rect.height) return true;
+    const a = { id: drag.pointerId, x: drag.currentX, y: drag.currentY };
+    const b = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    const fit = Math.min(media.naturalWidth || rect.width, box.clientWidth, box.clientHeight * rect.width / rect.height);
+    state.lightboxPinch = {
+      media, a, b, fit, width: rect.width, height: rect.height,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      anchorX: ((a.x + b.x) / 2 - rect.left) / rect.width,
+      anchorY: ((a.y + b.y) / 2 - rect.top) / rect.height
+    };
+    state.lightboxSwipe = null;
+    drag.moved = true;
+    box.dataset.pinchZoom = "true";
+    event.target.setPointerCapture?.(event.pointerId);
+    return true;
+  }
+
+  function moveImagePinch(event, pinch) {
+    const { a, b, media, width, height, fit } = pinch;
+    const point = event.pointerId === a.id ? a : event.pointerId === b.id ? b : null;
+    if (!point || !media.isConnected) return;
+    claimEvent(event);
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const box = state.lightbox;
+    const scale = Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance;
+    const next = Math.min(Math.max(width, fit * 5), Math.max(fit, width * scale));
+    media.style.setProperty("--xiv-actual-width", next + "px");
+    media.style.setProperty("--xiv-actual-height", (height * next / width) + "px");
+    box.dataset.wheelZoom = String(next / fit);
+    // Correct for automatic margins when one axis is smaller than the screen.
+    const rect = media.getBoundingClientRect();
+    box.scrollLeft += rect.left + rect.width * pinch.anchorX - (a.x + b.x) / 2;
+    box.scrollTop += rect.top + rect.height * pinch.anchorY - (a.y + b.y) / 2;
+  }
+
   function onLightboxPointerDown(event) {
     if (state.lightbox?.dataset.active !== "true" || event.button !== 0) return;
     if (event.target?.closest?.("#xiv-lightbox video")) return;
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
     if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status")) return;
-    if (state.lightbox.dataset.zoom === "actual" && event.target?.matches?.("img, video")) {
+    const touchImage = event.pointerType === "touch" && state.lightbox.dataset.zoom === "actual"
+      && state.lightbox.querySelector(":scope > img");
+    if (touchImage && beginImagePinch(event, touchImage)) return;
+    if (touchImage || (state.lightbox.dataset.zoom === "actual" && event.target?.matches?.("img, video"))) {
       claimEvent(event);
       state.lightboxDrag = {
         pointerId: event.pointerId,
+        touch: !!touchImage, currentX: event.clientX, currentY: event.clientY,
         x: event.clientX,
         y: event.clientY,
         left: state.lightbox.scrollLeft,
@@ -10292,9 +10559,12 @@
   }
 
   function onLightboxPointerMove(event) {
+    if (state.lightboxPinch) return moveImagePinch(event, state.lightboxPinch);
     const drag = state.lightboxDrag;
     if (drag && drag.pointerId === event.pointerId && state.lightbox) {
       claimEvent(event);
+      drag.currentX = event.clientX;
+      drag.currentY = event.clientY;
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
@@ -10313,6 +10583,20 @@
   }
 
   function endLightboxDrag(event = null) {
+    const pinch = state.lightboxPinch;
+    if (pinch && event) {
+      const point = event.pointerId === pinch.a.id ? pinch.b : event.pointerId === pinch.b.id ? pinch.a : null;
+      if (!point) return;
+      state.lightboxPinch = null;
+      state.lightboxSuppressClickUntil = Date.now() + 350;
+      state.lightboxDrag = {
+        pointerId: point.id, touch: true, moved: true, pinched: true,
+        x: point.x, y: point.y, currentX: point.x, currentY: point.y,
+        left: state.lightbox.scrollLeft, top: state.lightbox.scrollTop
+      };
+      return;
+    }
+    state.lightboxPinch = null;
     const job = state.albumImageLoad;
     if (job?.commit) {
       requestAnimationFrame(job.commit);
@@ -10321,7 +10605,8 @@
     const drag = state.lightboxDrag;
     if (drag) {
       if (event && drag.pointerId !== event.pointerId) return;
-      if (drag.moved) state.lightboxSuppressClickUntil = Date.now() + 180;
+      if (drag.moved) state.lightboxSuppressClickUntil = Date.now() + (drag.pinched ? 350 : 180);
+      if (drag.pinched && event && Number(state.lightbox.dataset.wheelZoom) <= 1.01) toggleLightboxZoom();
       state.lightboxDrag = null;
       if (state.lightbox) delete state.lightbox.dataset.dragging;
       return;
@@ -10408,6 +10693,7 @@
 
     if (next <= 1.03) {
       lb.dataset.zoom = "fit";
+      delete lb.dataset.pinchZoom;
       delete lb.dataset.wheelZoom;
       delete media.dataset.xivWheelBaseWidth;
       delete media.dataset.xivWheelBaseHeight;
@@ -10637,6 +10923,7 @@
     const adapters = [];
     if (isGenericX810114Page()) adapters.push("x.810114 通用页");
     if (isX810114ProfilePage()) adapters.push("x.810114 主页队列");
+    if (state.cosluna) adapters.push("Cosluna 图集");
     if (state.parkDirectory || state.parkAuthors) adapters.push("FLJ 作者切组");
     if (state.parkFeed) adapters.push("FLJ 分页与视频");
     if (isXchinaPhotoUrl(state.galleryQueueCurrentUrl || location.href)) adapters.push("xchina 图库");
@@ -14258,5 +14545,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.35";
+  window.__FLOWLENS_VERSION__ = "2.0.36";
 })();

@@ -116,4 +116,36 @@ assert(seen.some(([action, node]) => action === "unload" && node === incomplete.
 context.clearVideoPreloads();
 assert.equal(state.videoPreloads.size, 0);
 assert.equal(timers.size, 0);
-console.log("PASS four-item lookahead, two first-frame loads at a time, retained buffers, in-place promotion and timeout cleanup");
+state.index = 1;
+state.lightboxVideoPlayer = null;
+const runPhotoTimer = () => {
+  const fn = timers.get(state.mediaPreloadTimer);
+  timers.delete(state.mediaPreloadTimer);
+  fn();
+};
+context.preloadVideoAfterPhoto(1);
+state.lightbox.dataset.openToken = "changed";
+runPhotoTimer();
+assert.equal(state.videoPreloads.size, 0, "a rapid swipe cancels the old prediction");
+context.navigator.connection.saveData = true;
+context.preloadVideoAfterPhoto(1);
+assert.equal(timers.size, 0);
+context.navigator.connection.saveData = false;
+context.preloadVideoAfterPhoto(1);
+runPhotoTimer();
+assert.deepEqual([...state.videoPreloads.keys()], ["next.mp4"], "warm one eligible clip while looking at a photo");
+context.clearVideoPreloads();
+
+state.index = 0;
+state.lightboxVideoPlayer = owner;
+owner.upcoming = ["next.mp4"];
+requests.set(owner.video, { mobile: true });
+owner.video.buffered.end = () => 8;
+context.preloadNextVideos(owner);
+assert.equal(state.videoPreloads.size, 0, "a mobile long clip needs more than 3 seconds even at readyState 4");
+owner.video.buffered.end = () => 11;
+context.preloadNextVideos(owner);
+assert.equal(state.videoPreloads.size, 1);
+context.clearVideoPreloads();
+assert.equal(timers.size, 0);
+console.log("PASS photo lookahead, long mobile video priority, in-place promotion, filtering and timeout cleanup");
