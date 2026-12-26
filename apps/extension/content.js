@@ -2820,57 +2820,121 @@
     return pairs;
   }
 
-  function parkFeedPages() {
-    const pages = new Set();
-    for (const entry of performance.getEntriesByType("resource")) {
-      if (!entry.name.startsWith(location.origin + "/api/feed?")) continue;
-      const url = new URL(entry.name);
-      if (url.searchParams.get("offset") === "0") pages.clear();
-      pages.add(url.href);
+  function parkFeedEndpoint(doc) {
+    const code = new URL(location.href).searchParams.get("code") || "";
+    const sort = doc.querySelector("[data-sort].on")?.dataset.sort;
+    const type = doc.querySelector("[data-type].on")?.dataset.type;
+    // Prefer the site's actual query, including language, search and location.
+    // A previous author may still be in the resource timing buffer after SPA navigation.
+    const resources = performance.getEntriesByType("resource");
+    for (let i = resources.length - 1; i >= 0; i--) {
+      if (!resources[i].name.startsWith(location.origin + "/api/feed?")) continue;
+      const url = new URL(resources[i].name);
+      if ((url.searchParams.get("code") || "").toLowerCase() !== code.toLowerCase()) continue;
+      if (sort && sort !== url.searchParams.get("sort")) continue;
+      if (type != null && type !== (url.searchParams.get("type") || "")) continue;
+      url.searchParams.set("offset", "0");
+      return url;
     }
-    if (!pages.size) {
-      const code = new URL(location.href).searchParams.get("code") || "";
-      const query = new URLSearchParams({ tab: "home", sort: code ? "new" : "hot", type: "", lang: "", area: "", city: "", q: "", code, offset: 0 });
-      pages.add(location.origin + "/api/feed?" + query);
-    }
-    return [...pages];
+    const url = new URL("/api/feed", location.origin);
+    url.search = new URLSearchParams({ tab: "home", sort: sort || (code ? "new" : "hot"), type: type || "",
+      lang: "", area: "", city: "", q: doc.querySelector("form input[type=search]")?.value || "", code, offset: 0 });
+    return url;
   }
 
-  async function resolveParkFeed(feed) {
-    if (!feed.pending.size) return;
-    if (feed.busy) { feed.rescan = true; return; }
-    feed.busy = true;
-    const { signal } = state.collectionController;
-    try {
-      for (const page of parkFeedPages()) {
-        if (signal.aborted || !feed.pending.size) break;
-        if (feed.requested.has(page)) continue;
-        feed.requested.add(page);
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        signal.addEventListener("abort", abort, { once: true });
-        const timer = setTimeout(abort, 3500);
-        try {
-          const response = await fetch(page, { signal: controller.signal, credentials: "same-origin" });
-          if (!response.ok) continue;
-          const data = await response.json();
-          if (signal.aborted || state.parkFeed !== feed) return;
-          for (const [poster, src] of parkVideoPairs(data.items)) {
-            feed.sources.set(poster, src);
-            if (src && feed.pending.has(poster)) promoteParkCover(feed, poster, src);
-          }
-        } catch {
-          // Retain the site's cover and its own preview as an on-demand fallback.
-        } finally {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", abort);
+  function appendParkPage(feed, data) {
+    const items = data?.items;
+    if (!Array.isArray(items) || data.error) throw new Error("无法读取图流列表");
+    const code = feed.endpoint.searchParams.get("code")?.toLowerCase();
+    if (code && items.some(item => String(item?.code || "").toLowerCase() !== code)) {
+      throw new Error("作者不匹配");
+    }
+    const pairs = parkVideoPairs(items);
+    const posts = items.map(post => {
+      const media = post?.media?.[post.position];
+      const poster = absoluteUrl(media?.image, location.href);
+      if (!/^https?:\/\//i.test(poster) || !IMAGE_EXT.test(poster)) return null;
+      const src = media.src ? absoluteUrl(media.src, location.href) : "";
+      if (media.src && (!/^https?:\/\//i.test(src) || !isVideoUrl(src))) return null;
+      return { poster, src, media };
+    }).filter(Boolean);
+    if (items.length && !posts.length) throw new Error("该页没有可识别的媒体");
+    if (!feed.offset && posts.length && !posts.some(post => feed.covers.has(post.poster))) {
+      throw new Error("列表已变化，请重新打开图流");
+    }
+    const pageKey = JSON.stringify(posts.map(post => post.src || post.poster));
+    if (posts.length && feed.pageKeys.has(pageKey)) throw new Error("返回了重复的分页");
+    for (const { poster, src, media } of posts) {
+      const url = src || poster;
+      if (src) {
+        const paired = pairs.get(poster);
+        feed.sources.set(poster, paired);
+        if (feed.pending.has(poster)) {
+          if (paired) promoteParkCover(feed, poster, paired);
+          continue;
         }
       }
+      if (state.imageKeys.has(keyForUrl(url))) continue;
+      if (!addImage(url, "", src ? poster : "")) continue;
+      rememberMediaRatio(url, media.width, media.height);
+      if (!src && poster.includes("?name=medium")) {
+        state.highResByImage.set(keyForUrl(poster), poster.replace("?name=medium", "?name=large"));
+      }
+    }
+    // The server cursor counts raw rows, including duplicates and filtered items.
+    feed.pageKeys.add(pageKey);
+    feed.offset += items.length;
+    const total = Number(data.total);
+    if (Number.isSafeInteger(total) && total > 0) state.expectedImages = total;
+    feed.done = !items.length || (state.expectedImages > 0 && feed.offset >= state.expectedImages);
+  }
+
+  async function loadParkPage(feed, manual = false) {
+    if (!feed || feed !== state.parkFeed || feed.done || state.fetching || !state.active
+      || !state.stage || state.lightbox?.dataset.active === "true" || document.visibilityState === "hidden"
+      || location.href !== feed.page || !feed.covers.size || Date.now() < feed.retryAt) return;
+    if (feed.failures >= 3 && !manual) return;
+    const stage = state.stage;
+    const remaining = stage.scrollHeight - stage.scrollTop - stage.clientHeight;
+    const restoring = state.restorePosition?.index >= state.images.length;
+    const catchingUp = feed.offset < feed.covers.size;
+    if (!catchingUp && (state.renderQueue.length || (!restoring && remaining > Math.max(900, stage.clientHeight * 1.5)))) return;
+
+    const signal = state.collectionController.signal;
+    const current = () => !signal.aborted && state.active && feed === state.parkFeed && feed.page === location.href;
+    const page = new URL(feed.endpoint.href);
+    page.searchParams.set("offset", String(feed.offset));
+    state.fetching = true;
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, 10000);
+    if (!catchingUp) updateStatus("正在加载下一页…");
+    try {
+      const res = await fetch(page.href, { signal: request.signal, credentials: "same-origin" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (!current()) return;
+      appendParkPage(feed, data);
+      feed.failures = feed.retryAt = 0;
+      renderImages();
+      updateStatus(feed.done ? "已加载全部 " + state.images.length + " 项" : "已加载 " + state.images.length + " 项");
+    } catch (error) {
+      if (!current()) return;
+      feed.failures++;
+      const delay = feed.failures === 1 ? 900 : 2400;
+      feed.retryAt = Date.now() + delay;
+      updateStatus(feed.failures < 3 ? "列表加载失败，正在重试…" : "列表加载失败，向下滚动重试");
+      if (feed.failures < 3) {
+        state.galleryContinueTimer = setTimeout(() => { if (current()) void loadParkPage(feed); }, delay + 20);
+      }
     } finally {
-      feed.busy = false;
-      if (feed.rescan && !signal.aborted && state.parkFeed === feed) {
-        feed.rescan = false;
-        void resolveParkFeed(feed);
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      if (state.parkFeed === feed && !signal.aborted) {
+        state.fetching = false;
+        // Also fill a short viewport or a page hidden entirely by a filter.
+        if (current() && !feed.done && !feed.failures) scheduleTileMediaReconcile(0);
       }
     }
   }
@@ -2906,11 +2970,18 @@
   }
 
   function collectParkFeed(doc) {
-    const feed = state.parkFeed ||= { requested: new Set(), pending: new Map(), sources: new Map(), seen: new WeakMap() };
-    for (const cover of doc.querySelectorAll("#grid article[data-index] > .cover")) {
+    const cards = doc.querySelectorAll("#grid article[data-index] > .cover");
+    if (!cards.length) return;
+    const feed = state.parkFeed ||= {
+      page: location.href, endpoint: parkFeedEndpoint(doc), offset: 0, done: false, failures: 0, retryAt: 0,
+      pageKeys: new Set(), covers: new Set(), pending: new Map(), sources: new Map(), seen: new WeakMap()
+    };
+    if (feed.page !== location.href) return;
+    for (const cover of cards) {
       const poster = cover.querySelector("img")?.src;
       if (!poster || !IMAGE_EXT.test(poster) || feed.seen.get(cover) === poster) continue;
       feed.seen.set(cover, poster);
+      feed.covers.add(poster);
       const preview = cover.querySelector("video.preview")?.src?.split("#")[0];
       const src = isVideoUrl(preview) ? preview : cover.hasAttribute("data-watch") && feed.sources.get(poster);
       if (src) {
@@ -2921,8 +2992,7 @@
       }
     }
     renderImages();
-    void resolveParkFeed(feed);
-    updateStatus('已收集 ' + state.images.length + ' 张');
+    if (feed.offset < feed.covers.size) void loadParkPage(feed);
   }
 
   function collectFromDocument(doc, base) {
@@ -2933,7 +3003,7 @@
     }
     state.collectionBase = base;
     doc.documentElement.dataset.xivBase = base;
-    if (location.hostname === "flj-park.com" && doc === document && doc.querySelector("#grid")) {
+    if (location.hostname === "flj-park.com" && location.pathname === "/" && doc === document && doc.querySelector("#grid")) {
       collectParkFeed(doc);
       return;
     }
@@ -4645,6 +4715,7 @@
   }
 
   async function fetchRemainingPages(limit = GALLERY_FETCH_BATCH, force = false) {
+    if (state.parkFeed) return loadParkPage(state.parkFeed, force);
     const generation = state.collectionGeneration;
     const signal = state.collectionController.signal;
     const isCurrent = () => generation === state.collectionGeneration && !signal.aborted;
@@ -5147,7 +5218,11 @@
       control.addEventListener("change", onSettingsControlChange);
     });
     state.stage.addEventListener("scroll", onScroll, { passive: true });
-    state.stage.addEventListener("wheel", cancelViewerPositionRestoreForUser, { passive: true });
+    state.stage.addEventListener("wheel", event => {
+      cancelViewerPositionRestoreForUser(event);
+      // At the hard bottom the browser emits wheel events but no more scroll events.
+      if (event.deltaY > 0 && state.parkFeed?.failures >= 3) void loadParkPage(state.parkFeed, true);
+    }, { passive: true });
     state.stage.addEventListener("touchstart", cancelViewerPositionRestoreForUser, { passive: true });
     state.stage.addEventListener("pointerdown", cancelViewerPositionRestoreForUser, { passive: true });
     state.stage.addEventListener("click", onStageCaptureClick, true);
@@ -5310,6 +5385,7 @@
       state.renderStartedAt = 0;
       syncTileIndexes();
       scheduleRestoreViewerPosition();
+      if (state.parkFeed && !state.parkFeed.done) scheduleTileMediaReconcile(0);
       window.dispatchEvent(new CustomEvent("flowlens:gallery-items-rendered"));
     }
   }
@@ -5412,6 +5488,7 @@
 
   function reconcileTileMedia() {
     if (!state.active || !state.stage || !state.grid || state.lightbox?.dataset.active === "true" || document.visibilityState === "hidden") return;
+    if (state.parkFeed) void loadParkPage(state.parkFeed);
     const viewport = state.stage.getBoundingClientRect();
     const top = viewport.top - 1000, bottom = viewport.bottom + 1000;
     const columns = state.masonryColumns.filter(column => column.isConnected);
@@ -5899,6 +5976,7 @@
 
     const timedOut = Date.now() - state.restoreStartedAt > 12000;
     if (!timedOut) {
+      if (state.parkFeed && saved.index >= state.images.length) void loadParkPage(state.parkFeed);
       if (isPhotoGalleryPage() && !state.fetching && (saved.index >= state.images.length || (key && !state.imageKeys.has(key)))) {
         fetchRemainingPages(galleryFetchLimit(), true);
       }
@@ -6014,7 +6092,7 @@
       const nearBottom = state.stage.scrollTop + state.stage.clientHeight > state.stage.scrollHeight - 12;
       if (nearBottom) {
         fetchRemainingPages();
-        if (state.stage.scrollTop === before && !state.fetching) {
+        if (state.stage.scrollTop === before && !state.fetching && !(state.parkFeed && !state.parkFeed.done && state.parkFeed.failures < 3)) {
           state.autoScroll = false;
           updateStatus("已到底部");
           return;
@@ -8692,7 +8770,8 @@
     scheduleViewerPositionSave();
     pumpVideoPreviewQueue();
     const nearBottom = state.stage.scrollTop + state.stage.clientHeight > state.stage.scrollHeight - 1800;
-    if (nearBottom) fetchRemainingPages();
+    if (nearBottom && state.parkFeed?.failures >= 3) void loadParkPage(state.parkFeed, true);
+    else if (nearBottom) fetchRemainingPages();
   }
 
   function installControlApi() {
@@ -8756,7 +8835,7 @@
     const adapters = [];
     if (isGenericX810114Page()) adapters.push("x.810114 通用页");
     if (isX810114ProfilePage()) adapters.push("x.810114 主页队列");
-    if (state.parkFeed) adapters.push("FLJ 封面与视频");
+    if (state.parkFeed) adapters.push("FLJ 分页与视频");
     if (isXchinaPhotoUrl(state.galleryQueueCurrentUrl || location.href)) adapters.push("xchina 图库");
     if (isPhotoGalleryPage(state.galleryQueueCurrentUrl || location.href)) adapters.push("分页图库");
     if (isPornpicsGalleryPage(state.galleryQueueCurrentUrl || location.href)) adapters.push("PornPics 图集");
@@ -8767,7 +8846,7 @@
     if (window.__flowLensVirtualMasonry) adapters.push("虚拟瀑布流");
 
     const sourceUrl = state.galleryQueueCurrentUrl || location.href;
-    const strategy = isGenericX810114Page()
+    const strategy = state.parkFeed ? "按原站列表滚动加载" : isGenericX810114Page()
       ? (state.x810114ApiMode ? "API 采集 + 动态观察" : "页面采集 + 动态观察")
       : isPhotoGalleryPage(sourceUrl)
         ? "分页发现 + 后台补齐"
