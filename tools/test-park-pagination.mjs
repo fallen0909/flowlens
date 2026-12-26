@@ -42,7 +42,7 @@ const context = vm.createContext({
 for (const name of ["IMAGE_EXT", "VIDEO_EXT"]) {
   vm.runInContext(core.match(new RegExp("  const " + name + " = [^\\n]+;"))[0],context);
 }
-for (const name of ["isVideoUrl","parkFeedEndpoint","parkVideoPairs","appendParkPage","loadParkPage"]) {
+for (const name of ["isVideoUrl","parkFeedEndpoint","parkVideoPairs","parseParkPage","appendParkPage","fetchParkPage","loadParkPage"]) {
   vm.runInContext(core.match(new RegExp("  (?:async )?function " + name + "\\([^]*?\\n  \\}"))[0],context);
 }
 const feed = state.parkFeed = {
@@ -79,10 +79,10 @@ console.log("PASS FLJ parameters, viewport demand, single-flight retry, mixed me
 
 const wrong = row(195);
 wrong.code = "ABCDEF02";
-assert.throws(()=>context.appendParkPage(feed,{items:[wrong]}),/作者/);
-assert.throws(()=>context.appendParkPage(feed,page(24,48)),/重复/);
+assert.throws(()=>context.parseParkPage(feed,{items:[wrong]}),/作者/);
+assert.throws(()=>context.parseParkPage(feed,page(24,48)),/重复/);
 assert.equal(feed.offset,181);
-context.appendParkPage(feed,{total:183,items:[row(180),row(181)]});
+context.appendParkPage(feed,context.parseParkPage(feed,{total:183,items:[row(180),row(181)]}));
 assert.equal(state.images.length,182);
 assert.equal(feed.offset,183);
 feed.done = false;
