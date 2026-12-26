@@ -66,12 +66,6 @@
     #xiv-lightbox > .xiv-video-loading {
       position: absolute; inset: 0; z-index: 1; touch-action: none;
     }
-    #xiv-lightbox .xiv-video-loading > .xiv-native-play {
-      position: absolute; bottom: calc(14% + 46px); left: 50%; transform: translateX(-50%);
-      min-height: 40px; padding: 8px 16px; border-radius: 999px;
-      color: #fff; background: rgba(16,16,18,.86); border: 1px solid rgba(255,255,255,.5);
-      white-space: nowrap; font: 600 14px/1.4 system-ui, sans-serif; cursor: pointer;
-    }
     /* Let pointer events handle one-finger swipes, including during decode. */
     #xiv-lightbox[data-zoom="fit"]:has(> img) { touch-action: pinch-zoom; }
     #xiv-lightbox > .xiv-image-status {

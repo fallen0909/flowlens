@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens mobile
 // @namespace    local.flowlens.mobile.all
-// @version      2.0.33
+// @version      2.0.34
 // @description  FlowLens mobile release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.33";
+  const VERSION = "2.0.34";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-26", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -1520,6 +1520,7 @@
     preferredVideoHost: "",
     videoConnectionHint: null,
     videoPreloads: new Map(),
+    gridVideoIntent: null,
     lightboxVideoPlayer: null,
     videoLoading: null,
     videoTransition: null,
@@ -1824,8 +1825,14 @@
       background: #fff; box-shadow: 0 1px 14px rgba(0,0,0,.13);
     }
     .xiv-tile img, .xiv-tile video {
-      display: block !important; width: 100%; height: auto; min-height: 96px; max-height: 82vh; object-fit: contain; background: #111; pointer-events: none;
+      display: block !important; width: 100%; height: auto; min-height: 96px; max-height: 82vh; object-fit: contain; pointer-events: none;
       overflow-anchor: none; transform: translateZ(0); backface-visibility: hidden;
+    }
+    /* Keep rounding at fractional column widths from exposing a dark rim. */
+    #xiv-root #xiv-grid .xiv-tile:has(> img, > video) { background: transparent; }
+    #xiv-root #xiv-grid .xiv-tile > :is(img, video) {
+      background: transparent !important; border: 0 !important; outline: none !important;
+      padding: 0 !important; margin: 0 !important; box-shadow: none !important; border-radius: 0 !important;
     }
     .xiv-video-placeholder {
       display: grid; place-items: center; width: 100%; min-height: 132px;
@@ -5119,8 +5126,7 @@
       const hosts = parsed.hostname === "video-cf.twimg.com"
         ? ["video-cf.twimg.com", "video.twimg.com", "twimg.moonchan.xyz"]
         : ["video.twimg.com", "video-cf.twimg.com", "twimg.moonchan.xyz"];
-      // The profile site retired the old proxy. Keep its own player as the
-      // last fallback instead of sending the video to a third host.
+      // Use only the two matching media hosts for profile clips.
       if (location.hostname === "x.810114.xyz") hosts.pop();
       if (hosts.includes(state.preferredVideoHost)) hosts.sort((a, b) => Number(b === state.preferredVideoHost) - Number(a === state.preferredVideoHost));
       return hosts.map(host => { const source = new URL(parsed.href); source.hostname = host; source.port = ""; return source.href; });
@@ -5564,9 +5570,72 @@
     if (request.autoplay && video.isConnected) requestVideoPlayback(video);
   }
 
+  // If the first CDN is silent, let a second copy of the same clip compete
+  // for the first frame. Never restart a healthy download just to try a host.
+  function prepareVideoBackup(video, request) {
+    const player = state.lightboxVideoPlayer;
+    if (!request.autoplay || request.index !== 0 || request.backup || player?.video !== video || !player.frame
+      || !(request.profile || location.hostname === "flj-park.com")
+      || navigator.connection?.saveData || /^(?:slow-)?2g$/.test(navigator.connection?.effectiveType || "")) return;
+    const valid = () => state.lightboxVideoPlayer === player && player.video === video
+      && videoSourceRequests.get(video) === request && video.isConnected && request.index === 0
+      && video.readyState < 2 && video.dataset.played !== "true" && document.visibilityState === "visible";
+    let spare = null, timer;
+    const cancel = () => {
+      clearTimeout(timer);
+      request.backup = null;
+      if (!spare) return;
+      const old = spare;
+      spare = null;
+      old.removeEventListener("loadeddata", use);
+      old.removeEventListener("error", cancel);
+      unloadVideoElement(old);
+      old.remove();
+    };
+    const use = () => {
+      if (!spare || !valid() || spare.error) { cancel(); return false; }
+      const next = spare;
+      spare = null;
+      next.removeEventListener("loadeddata", use);
+      next.removeEventListener("error", cancel);
+      cancel();
+      // Keep the winning element in its frame. Reassigning src here would
+      // discard the buffered range and repeat the transfer.
+      unloadVideoElement(video);
+      video.remove();
+      next.style.removeProperty("display");
+      player.video = next;
+      request.index = 1;
+      request.progressAt = 0;
+      request.startedAt = Date.now();
+      videoSourceRequests.set(next, request);
+      state.videoLoading?.remove();
+      state.videoLoading = null;
+      showVideoLoading(player);
+      activateLightboxVideo(player);
+      return true;
+    };
+    const start = () => {
+      if (!valid()) { cancel(); return; }
+      const idle = Date.now() - (request.progressAt || request.startedAt);
+      if (idle < 1200) { timer = window.setTimeout(start, 1200 - idle); return; }
+      spare = createVideoElement(player.url, { preload: "auto", deferSource: true, loop: false });
+      spare.style.display = "none";
+      spare.dataset.sourceAttempt = "1";
+      spare.dataset.sourceUrl = request.sources[1];
+      spare.addEventListener("loadeddata", use);
+      spare.addEventListener("error", cancel);
+      video.parentNode.appendChild(spare);
+      spare.src = request.sources[1];
+    };
+    request.backup = { cancel, use };
+    timer = window.setTimeout(start, Math.max(0, 1200 - (Date.now() - request.startedAt)));
+  }
+
   function armVideoSourceTimeout(video, request) {
     clearTimeout(Number(video.dataset.loadTimer || 0));
     if (video.readyState >= 2 || request.sources.length < 2) return;
+    prepareVideoBackup(video, request);
     const index = request.index;
     const stillLoading = () => videoSourceRequests.get(video) === request && request.index === index
       && video.isConnected && video.readyState < 2 && video.dataset.played !== "true";
@@ -5607,6 +5676,7 @@
   function advanceVideoSource(video) {
     const request = videoSourceRequests.get(video);
     if (!request || !video.isConnected) return false;
+    if (request.backup?.use()) return true;
     if (video.dataset.played === "true") {
       // Only a genuine transfer error should change hosts after playback starts.
       if (state.lightboxVideoPlayer?.video !== video || !video.error || video.ended || video.error.code === 1) return false;
@@ -5619,14 +5689,6 @@
       video.dataset.flSourceFailed = "true";
       video.dataset.flPlaybackBlocked = "true";
       if (state.lightboxVideoPlayer?.video === video) {
-        if (request.profile) {
-          const player = state.lightboxVideoPlayer;
-          // Replacing a frame inside its error callback can re-enter teardown.
-          queueMicrotask(() => {
-            if (videoSourceRequests.get(video) === request && video.dataset.flSourceFailed === "true"
-              && video.readyState < 2) openProfileNativePlayer(player);
-          });
-        }
         const label = state.videoLoading?.querySelector("span");
         if (label) label.textContent = "加载失败，点此重试";
         updateStatus("视频源无法加载，请点击重试");
@@ -5706,7 +5768,7 @@
     video.referrerPolicy = shouldKeepReferrer(url) ? "no-referrer-when-downgrade" : "no-referrer";
     video.addEventListener("loadedmetadata", () => {
       const request = videoSourceRequests.get(video);
-      if (request?.profile) request.progressAt = Date.now();
+      if (request?.profile || request?.backup) request.progressAt = Date.now();
       if (request?.resumeAt > 0 && request.resumeAt < video.duration) {
         try { video.currentTime = request.resumeAt; } catch {}
       }
@@ -5722,6 +5784,7 @@
       scheduleMasonryLayout();
     }, { once: true });
     video.addEventListener("loadeddata", () => {
+      videoSourceRequests.get(video)?.backup?.cancel();
       clearTimeout(Number(video.dataset.loadTimer || 0));
       if (keepFirstFrame) {
         if (previewMode === "play" && previewTime > 0) {
@@ -6883,6 +6946,13 @@
     state.stage.addEventListener("touchstart", cancelViewerPositionRestoreForUser, { passive: true });
     state.stage.addEventListener("pointerdown", cancelViewerPositionRestoreForUser, { passive: true });
     state.stage.addEventListener("click", onStageCaptureClick, true);
+    if (location.hostname === "x.810114.xyz" || location.hostname === "flj-park.com") {
+      state.grid.addEventListener("pointerover", queueGridVideoIntent);
+      state.grid.addEventListener("pointerout", event => {
+        const tile = state.gridVideoIntent?.tile;
+        if (tile && !tile.contains(event.relatedTarget)) clearGridVideoIntent();
+      });
+    }
     state.stage.addEventListener("pointerdown", onStagePointerDown);
     state.stage.addEventListener("pointermove", onStagePointerMove);
     state.stage.addEventListener("pointerup", endStageSwipe);
@@ -6903,6 +6973,7 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         stopAlbumGridLoads();
+        videoSourceRequests.get(state.lightboxVideoPlayer?.video)?.backup?.cancel();
         clearVideoPreloads();
         clearVideoTransition();
         saveViewerPosition();
@@ -7068,7 +7139,7 @@
   function createTileMediaPlaceholder(url, ratio = initialMediaRatio(url, isVideoUrl(url) ? 16 / 9 : 0.72)) {
     const node = document.createElement("div");
     node.className = "xiv-media-placeholder";
-    node.style.cssText = `display:block;width:100%;min-height:96px;max-height:82vh;background:#111;aspect-ratio:${ratio}`;
+    node.style.cssText = `display:block;width:100%;min-height:96px;max-height:82vh;background:transparent;aspect-ratio:${ratio}`;
     return node;
   }
 
@@ -8848,57 +8919,6 @@
     transition.deadline = setTimeout(finish, 350);
   }
 
-  function profilePlayerSource(url) {
-    if (location.hostname !== "x.810114.xyz") return "";
-    const expected = normalizeX810114VideoUrl(url);
-    if (!/^https:\/\/video-cf\.twimg\.com\/[^?#]+\.mp4(?:[?#]|$)/i.test(expected)) return "";
-    // Keep the exact URL from the corresponding site player when present.
-    // Never import arbitrary frame markup, scripts, or a neighbouring video.
-    for (const frame of document.querySelectorAll('main iframe[title="video-player"][srcdoc]')) {
-      if (state.root?.contains(frame)) continue;
-      const template = document.createElement("template");
-      template.innerHTML = frame.getAttribute("srcdoc");
-      const raw = template.content.querySelector("video source[src], video[src]")?.getAttribute("src");
-      if (!raw || !/^https:\/\/video(?:-cf)?\.twimg\.com\//i.test(raw)) continue;
-      if (normalizeX810114VideoUrl(raw) === expected) return raw;
-    }
-    return expected;
-  }
-
-  function openProfileNativePlayer(player) {
-    const box = state.lightbox;
-    if (!player || state.lightboxVideoPlayer !== player || box?.dataset.active !== "true"
-      || normalizeMediaUrl(state.images[state.index]) !== player.url) return;
-    const src = profilePlayerSource(player.url);
-    if (!src) return;
-    // Mirror the site's sandbox and typed source. No parent access or custom
-    // timers here: controls stay usable even if the browser blocks autoplay.
-    const frame = document.createElement("iframe");
-    frame.title = "video-player";
-    frame.className = "xiv-video-frame";
-    frame.dataset.nativePlayer = "true";
-    frame.dataset.mediaUrl = player.url;
-    frame.referrerPolicy = "no-referrer";
-    frame.sandbox = "allow-scripts allow-presentation";
-    frame.allow = "autoplay; fullscreen; picture-in-picture";
-    frame.allowFullscreen = true;
-    const ratio = videoSizeFromUrl(player.url);
-    if (ratio) frame.style.setProperty("--xiv-video-ratio", String(ratio.width / ratio.height));
-    const template = document.createElement("template");
-    template.innerHTML = '<video controls playsinline autoplay preload="metadata"><source type="video/mp4"></video>';
-    const video = template.content.querySelector("video");
-    const poster = player.video.poster;
-    if (poster && /^https:\/\//i.test(poster)) video.setAttribute("poster", poster);
-    video.querySelector("source").setAttribute("src", src);
-    frame.srcdoc = videoFrameSrcDoc().replace("<body></body>", () => "<body>" + template.innerHTML + "</body>");
-    clearVideoTransition();
-    clearVideoPreloads();
-    pauseLightboxMedia();
-    removeDirectLightboxMedia();
-    box.appendChild(frame);
-    updateStatus("已切换到原站播放方式，若未自动播放，请点视频内的播放键");
-  }
-
   function showVideoLoading(player) {
     if (player.video.readyState >= 2 && !player.video.error) return;
     const loading = document.createElement("div");
@@ -8907,13 +8927,6 @@
     label.setAttribute("role", "status");
     label.textContent = "正在加载视频…";
     loading.appendChild(label);
-    if (location.hostname === "x.810114.xyz" && /^https:\/\/video-cf\.twimg\.com\/[^?#]+\.mp4(?:[?#]|$)/i.test(player.url)) {
-      const native = document.createElement("button");
-      native.className = "xiv-native-play";
-      native.type = "button";
-      native.textContent = "用原站方式播放";
-      loading.appendChild(native);
-    }
     state.videoLoading = loading;
     state.lightbox.appendChild(loading);
     const ready = () => {
@@ -8936,6 +8949,7 @@
       closeHostPhotoViewer();
       return;
     }
+    if (state.gridVideoIntent) clearGridVideoIntent(normalizeMediaUrl(state.images[index]));
     const transition = beginVideoTransition(index, direction);
     cancelAlbumImageLoad();
     if (state.renderFrame) {
@@ -9654,6 +9668,35 @@
     state.videoTimeByImage.set(keyForUrl(normalizeMediaUrl(url)), time);
   }
 
+  function clearGridVideoIntent(keepUrl = "") {
+    const intent = state.gridVideoIntent;
+    if (!intent) return;
+    state.gridVideoIntent = null;
+    clearTimeout(intent.timer);
+    if (intent.url !== keepUrl) discardVideoPreload(intent.url);
+  }
+
+  function queueGridVideoIntent(event) {
+    if (event.pointerType !== "mouse" || event.buttons || !state.active || state.lightbox.dataset.active === "true"
+      || state.settings?.videoPreview === false || navigator.connection?.saveData
+      || /^(?:(?:slow-)?2g|3g)$/.test(navigator.connection?.effectiveType || "")) return;
+    const tile = event.target.closest?.(".xiv-tile");
+    if (!tile || tile.hidden || state.gridVideoIntent?.tile === tile || !isVideoUrl(tile.dataset.url)
+      || !tile.querySelector(":scope > img")) return;
+    const url = normalizeMediaUrl(tile.dataset.url);
+    if (videoSourceCandidates(url).length < 2) return;
+    clearGridVideoIntent();
+    const intent = state.gridVideoIntent = { tile, url };
+    // Hover only the poster under the pointer, never all visible videos.
+    intent.timer = setTimeout(() => {
+      if (state.gridVideoIntent !== intent || !state.active || !tile.isConnected || !tile.matches(":hover")
+        || tile.hidden || state.lightbox.dataset.active === "true" || document.visibilityState !== "visible"
+        || normalizeMediaUrl(tile.dataset.url) !== url || state.videoPreloads.size) return;
+      startVideoPreload(url, true);
+      intent.timer = setTimeout(() => { if (state.gridVideoIntent === intent) clearGridVideoIntent(); }, 5000);
+    }, 220);
+  }
+
   function takeVideoPreload(url) {
     const entry = state.videoPreloads.get(url);
     if (!entry) return null;
@@ -9671,6 +9714,7 @@
   }
 
   function clearVideoPreloads() {
+    if (state.gridVideoIntent) clearGridVideoIntent();
     for (const url of state.videoPreloads.keys()) discardVideoPreload(url);
   }
 
@@ -9721,9 +9765,10 @@
     }
   }
 
-  function startVideoPreload(url) {
+  function startVideoPreload(url, metadataOnly = false) {
     const player = createLightboxVideoPlayer(url);
     const { video, frame } = player;
+    if (metadataOnly) video.preload = "metadata";
     const refill = () => {
       const current = state.lightboxVideoPlayer;
       if (current) preloadNextVideos(current);
@@ -9780,7 +9825,8 @@
     iframe.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture";
     iframe.sandbox = "allow-scripts allow-same-origin allow-forms allow-presentation";
     iframe.addEventListener("load", () => {
-      if (!iframe.isConnected || state.lightbox?.dataset.active !== "true") return;
+      if (!iframe.isConnected || (state.lightbox?.dataset.active !== "true"
+        && state.videoPreloads.get(url)?.player !== player)) return;
       const frameDoc = iframe.contentDocument;
       if (!frameDoc?.body || player.video.isConnected) return;
       // Keep the no-referrer document and its media element attached when this
@@ -9796,6 +9842,7 @@
   function activateLightboxVideo(player) {
     const { video, frame, url } = player;
     video.hidden = false;
+    if (video.preload === "metadata") video.preload = "auto";
     video.dataset.mediaUrl = url;
     video.dataset.flLightboxVideo = "true";
     video.dataset.xivCanZoom = "false";
@@ -9893,6 +9940,7 @@
 
   function unloadVideoElement(video) {
     if (!video) return;
+    videoSourceRequests.get(video)?.backup?.cancel();
     video.__flowLensGestureCleanup?.();
     try {
       rememberVideoTime(video);
@@ -9921,19 +9969,10 @@
       unloadVideoElement(video);
     });
     state.lightbox?.querySelectorAll("iframe[data-media-url]").forEach((iframe) => {
-      if (iframe.dataset.nativePlayer === "true") {
-        iframe.remove();
-        return;
-      }
       try { iframe.contentDocument?.querySelectorAll("video").forEach(unloadVideoElement); } catch {}
       const url = normalizeMediaUrl(iframe.dataset.mediaUrl || "");
       iframe.contentWindow?.postMessage({ type: "XIV_VIDEO_CONTROL", action: "pause", url }, "*");
-      try {
-        iframe.removeAttribute("src");
-        iframe.srcdoc = "";
-      } catch {
-        // Ignore iframe teardown failures.
-      }
+      iframe.remove();
     });
   }
 
@@ -10114,10 +10153,6 @@
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
     claimEvent(event);
     if (Date.now() < state.lightboxSuppressClickUntil) return;
-    if (event.target?.closest?.(".xiv-native-play")) {
-      openProfileNativePlayer(state.lightboxVideoPlayer);
-      return;
-    }
     if (event.target?.closest?.(".xiv-image-status")) {
       state.lightboxGestureToken = Date.now();
       openLightbox(state.index);
@@ -10158,7 +10193,7 @@
     if (state.lightbox?.dataset.active !== "true" || event.button !== 0) return;
     if (event.target?.closest?.("#xiv-lightbox video")) return;
     if (event.target?.closest?.(".xiv-video-gesture-surface, .xiv-video-gesture-hint")) return;
-    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status, .xiv-native-play")) return;
+    if (event.target?.closest?.(".xiv-lightbox-fav, .xiv-lightbox-close, .xiv-lightbox-arrow, .xiv-lightbox-slideshow, .xiv-lightbox-zoom, .xiv-image-status")) return;
     if (state.lightbox.dataset.zoom === "actual" && event.target?.matches?.("img, video")) {
       claimEvent(event);
       state.lightboxDrag = {
@@ -14060,12 +14095,6 @@
     #xiv-lightbox > .xiv-video-loading {
       position: absolute; inset: 0; z-index: 1; touch-action: none;
     }
-    #xiv-lightbox .xiv-video-loading > .xiv-native-play {
-      position: absolute; bottom: calc(14% + 46px); left: 50%; transform: translateX(-50%);
-      min-height: 40px; padding: 8px 16px; border-radius: 999px;
-      color: #fff; background: rgba(16,16,18,.86); border: 1px solid rgba(255,255,255,.5);
-      white-space: nowrap; font: 600 14px/1.4 system-ui, sans-serif; cursor: pointer;
-    }
     /* Let pointer events handle one-finger swipes, including during decode. */
     #xiv-lightbox[data-zoom="fit"]:has(> img) { touch-action: pinch-zoom; }
     #xiv-lightbox > .xiv-image-status {
@@ -14274,5 +14303,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.33";
+  window.__FLOWLENS_VERSION__ = "2.0.34";
 })();
