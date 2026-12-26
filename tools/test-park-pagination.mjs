@@ -42,7 +42,7 @@ const context = vm.createContext({
 for (const name of ["IMAGE_EXT", "VIDEO_EXT"]) {
   vm.runInContext(core.match(new RegExp("  const " + name + " = [^\\n]+;"))[0],context);
 }
-for (const name of ["isVideoUrl","parkFeedEndpoint","parkVideoPairs","parseParkPage","appendParkPage","fetchParkPage","loadParkPage"]) {
+for (const name of ["tileMediaRange","isVideoUrl","parkFeedEndpoint","parkVideoPairs","parseParkPage","appendParkPage","fetchParkPage","loadParkPage"]) {
   vm.runInContext(core.match(new RegExp("  (?:async )?function " + name + "\\([^]*?\\n  \\}"))[0],context);
 }
 const feed = state.parkFeed = {
@@ -53,8 +53,14 @@ const load = () => context.loadParkPage(feed);
 await Promise.all([load(),load(),load()]);
 await load();
 assert.deepEqual(calls,[0],"catch up once, then wait for the user to approach the bottom");
-state.stage.scrollTop = 6000;
+state.stage.scrollTop = 3000; // 3,200 px left, outside the normal paging window
 await load();
+assert.deepEqual(calls,[0]);
+state.lastStageScrollAt = now;
+state.tileScrollVelocity = 4.5;
+await Promise.all([load(),load()]);
+assert.deepEqual(calls,[0,24],"fast scrolling requests the next page early and only once");
+state.stage.scrollTop = 6000;
 assert.equal(feed.offset,24);
 assert.equal(timers.size,1);
 now += 1000;

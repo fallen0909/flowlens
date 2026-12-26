@@ -174,6 +174,10 @@
     imageLoadObserver: null,
     tileMediaObserver: null,
     tileMediaReconcileTimer: 0,
+    tileMediaDeadline: 0,
+    tileScrollTop: null,
+    tileScrollVelocity: 0,
+    tileScrollPeakUntil: 0,
     nearMediaTiles: new Set(),
     videoPreviewQueue: [],
     videoPreviewLoading: 0,
@@ -3163,7 +3167,9 @@
     const remaining = stage.scrollHeight - stage.scrollTop - stage.clientHeight;
     const restoring = state.restorePosition?.index >= state.images.length;
     const catchingUp = feed.offset < feed.covers.size;
-    if (!catchingUp && (state.renderQueue.length || (!restoring && remaining > Math.max(900, stage.clientHeight * 1.5)))) return;
+    // Load the next list before the image lookahead runs out. The cursor,
+    // render queue and fetching guard still allow only one page at a time.
+    if (!catchingUp && (state.renderQueue.length || (!restoring && remaining > tileMediaRange().pageAhead))) return;
 
     const signal = state.collectionController.signal;
     const current = () => !signal.aborted && state.active && feed === state.parkFeed && feed.page === location.href;
@@ -3858,11 +3864,12 @@
     setImageSourceWithFallback(img, highResUrl);
   }
 
-  function createImageElement(url, index) {
+  function createImageElement(url, index, priority = "") {
     const img = document.createElement("img");
     const eagerLimit = isKnownGalleryUrl() ? 32 : 16;
-    img.loading = index < eagerLimit ? "eager" : "lazy";
-    if (index < Math.min(6, eagerLimit)) img.fetchPriority = "high";
+    img.loading = (priority || index < eagerLimit) ? "eager" : "lazy";
+    if (priority) img.fetchPriority = priority;
+    else if (index < 6) img.fetchPriority = "high";
     else if (index >= eagerLimit) img.dataset.xivDeferredImage = "true";
     img.decoding = "async";
     applyInitialAspectRatio(img, url);
@@ -3899,7 +3906,7 @@
     return img;
   }
 
-  function createVideoPreviewElement(url, index) {
+  function createVideoPreviewElement(url, index, priority = "") {
     const poster = state.posterByImage.get(keyForUrl(url)) || state.previewPosterCache.get(keyForUrl(url));
     if (!poster) {
       if (isCloudDriveMediaUrl(url)) {
@@ -3932,8 +3939,9 @@
 
     const img = document.createElement("img");
     const eagerLimit = isKnownGalleryUrl() ? 24 : 12;
-    img.loading = index < eagerLimit ? "eager" : "lazy";
-    if (index < Math.min(6, eagerLimit)) img.fetchPriority = "high";
+    img.loading = (priority || index < eagerLimit) ? "eager" : "lazy";
+    if (priority) img.fetchPriority = priority;
+    else if (index < 6) img.fetchPriority = "high";
     else if (index >= eagerLimit) img.dataset.xivDeferredImage = "true";
     img.decoding = "async";
     applyInitialAspectRatio(img, url, 16 / 9);
@@ -3947,6 +3955,7 @@
       scheduleMasonryLayout();
     }, { once: true });
     img.addEventListener("error", () => {
+      if (img.isConnected === false) return;
       if (img.dataset.fallbackTried === "true") {
         state.posterByImage.delete(keyForUrl(url));
         state.previewPosterCache.delete(keyForUrl(url));
@@ -5734,8 +5743,8 @@
     }, { root: state.stage, rootMargin: "900px 0px", threshold: 0.01 });
   }
 
-  function createTileMedia(url, index) {
-    return isVideoUrl(url) ? createVideoPreviewElement(url, index) : createImageElement(url, index);
+  function createTileMedia(url, index, priority = "") {
+    return isVideoUrl(url) ? createVideoPreviewElement(url, index, priority) : createImageElement(url, index, priority);
   }
 
   function createTileMediaPlaceholder(url, ratio = initialMediaRatio(url, isVideoUrl(url) ? 16 / 9 : 0.72)) {
@@ -5745,7 +5754,7 @@
     return node;
   }
 
-  function setTileMediaMounted(tile, mounted, observedRect = null) {
+  function setTileMediaMounted(tile, mounted, observedRect = null, priority = "auto") {
     if (!tile?.isConnected || (mounted && tile.hidden)) return;
     // Mounted cards already have a small bounded lifetime. Keep their paint and
     // image loading eager instead of stacking a second browser lazy-load gate.
@@ -5753,7 +5762,8 @@
     if ((tile.dataset.mediaMounted === "true") === mounted) {
       if (mounted) {
         const img = tile.querySelector(":scope > img");
-        if (img) img.loading = "eager";
+        if (img && img.loading !== "eager") img.loading = "eager";
+        if (img && !img.complete && img.fetchPriority !== priority) img.fetchPriority = priority;
       }
       return;
     }
@@ -5761,7 +5771,7 @@
     if (mounted) {
       const placeholder = tile.querySelector(":scope > .xiv-media-placeholder");
       if (!placeholder) return;
-      const media = createTileMedia(url, Number(tile.dataset.index));
+      const media = createTileMedia(url, Number(tile.dataset.index), priority);
       placeholder.replaceWith(media);
       tile.dataset.mediaMounted = "true";
       if (media.tagName === "IMG") { media.loading = "eager"; state.imageLoadObserver?.unobserve(media); }
@@ -5779,21 +5789,24 @@
     if (video) cancelVideoPreview(video);
     state.imageLoadObserver?.unobserve(media);
     media.replaceWith(placeholder);
-    if (media.tagName === "IMG") { media.removeAttribute("src"); media.removeAttribute("srcset"); }
+    if (media.tagName === "IMG") {
+      media.onerror = null;
+      media.removeAttribute("src");
+      media.removeAttribute("srcset");
+    }
     if (media.tagName === "IFRAME") { media.__flowLensPreviewVideo = null; media.srcdoc = ""; }
     tile.dataset.mediaMounted = "false";
   }
 
   function ensureTileMediaObserver() {
     if (state.tileMediaObserver || typeof IntersectionObserver !== "function") return;
-    state.tileMediaObserver = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting && !entry.target.hidden) state.nearMediaTiles.add(entry.target);
-        else state.nearMediaTiles.delete(entry.target);
-        if (state.active && document.visibilityState !== "hidden" && state.lightbox?.dataset.active !== "true") setTileMediaMounted(entry.target, entry.isIntersecting && !entry.target.hidden, entry.boundingClientRect);
+    // Entries may describe an earlier scroll position. Only the live geometry
+    // pass below decides which requests to keep, including directional preloads.
+    state.tileMediaObserver = new IntersectionObserver(() => {
+      if (state.active && document.visibilityState !== "hidden" && state.lightbox?.dataset.active !== "true") {
+        scheduleTileMediaReconcile(24);
       }
-      pumpVideoPreviewQueue();
-    }, { root: state.stage, rootMargin: "1000px 0px", threshold: 0.01 });
+    }, { root: state.stage, threshold: 0 });
   }
 
   function observeTileMedia(tiles = null) {
@@ -5802,14 +5815,43 @@
     (tiles || state.grid.querySelectorAll('.xiv-tile:not([data-media-observed])')).forEach(tile => {
       if (tile.dataset.mediaObserved) return;
       tile.dataset.mediaObserved = "true";
+      if (tile.dataset.mediaMounted === "true") state.nearMediaTiles.add(tile);
       state.tileMediaObserver.observe(tile);
     });
     scheduleTileMediaReconcile();
   }
 
-  function scheduleTileMediaReconcile(delay = 120) {
-    if (delay === 0 && state.tileMediaReconcileTimer) { clearTimeout(state.tileMediaReconcileTimer); state.tileMediaReconcileTimer = 0; }
-    if (!state.active || state.tileMediaReconcileTimer) return;
+  function tileMediaRange() {
+    const height = Math.max(1, state.stage.clientHeight);
+    const connection = globalThis.navigator?.connection;
+    const limited = connection?.saveData || /^(?:slow-)?2g$/.test(connection?.effectiveType || "");
+    const compact = state.stage.clientWidth <= 820 || connection?.effectiveType === "3g";
+    const velocity = Date.now() - state.lastStageScrollAt < 300 ? state.tileScrollVelocity || 0 : 0;
+    const speed = Math.abs(velocity);
+    // Reserve about 850 ms of travel. Bound both distance and number of
+    // offscreen images so a scrollbar jump cannot start hundreds of requests.
+    const ahead = limited ? Math.min(height, 800)
+      : Math.min(5200, height * (compact ? 3.5 : 4.5), Math.max(1200, height * 1.9, speed * 850));
+    const behind = limited ? 400 : Math.min(1200, Math.max(720, height));
+    return {
+      up: velocity < 0 ? ahead : behind,
+      down: velocity < 0 ? behind : ahead,
+      reverse: velocity < 0,
+      fast: speed > 1.5,
+      forwardLimit: limited ? 6 : connection?.effectiveType === "3g" ? 24 : compact ? 42 : 44,
+      trailingLimit: limited ? 3 : 12,
+      pageAhead: limited || velocity < 0 ? Math.max(900, height * 1.5) : ahead + height
+    };
+  }
+
+  function scheduleTileMediaReconcile(delay = 64) {
+    if (!state.active) return;
+    const deadline = Date.now() + delay;
+    if (state.tileMediaReconcileTimer) {
+      if (state.tileMediaDeadline <= deadline) return;
+      clearTimeout(state.tileMediaReconcileTimer);
+    }
+    state.tileMediaDeadline = deadline;
     state.tileMediaReconcileTimer = setTimeout(() => {
       state.tileMediaReconcileTimer = 0;
       reconcileTileMedia();
@@ -5820,43 +5862,69 @@
     if (!state.active || !state.stage || !state.grid || state.lightbox?.dataset.active === "true" || document.visibilityState === "hidden") return;
     if (state.parkFeed) void loadParkPage(state.parkFeed);
     const viewport = state.stage.getBoundingClientRect();
-    const top = viewport.top - 1000, bottom = viewport.bottom + 1000;
+    if (state.tileScrollTop == null) state.tileScrollTop = state.stage.scrollTop;
+    const range = tileMediaRange();
+    const top = viewport.top - range.up, bottom = viewport.bottom + range.down;
     const columns = state.masonryColumns.filter(column => column.isConnected);
-    const groups = columns.length
-      ? columns.map(column => [...column.children].filter(tile => !tile.hidden))
-      : [[...state.grid.querySelectorAll(".xiv-tile:not([hidden])")]];
-    const near = new Set(), updates = [];
-    // Each masonry column is vertically ordered. Search for the visible range
-    // without measuring every card in a large gallery on every scroll.
+    const groups = columns.length ? columns.map(column => column.children)
+      : [state.grid.querySelectorAll(".xiv-tile:not([hidden])")];
+    const visible = [], forward = [], trailing = [];
+    // Binary search each column without copying the entire gallery. Hidden
+    // cards have no coordinates, so compare the next visible sibling instead.
     for (const tiles of groups) {
       let low = 0, high = tiles.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
-        if (tiles[mid].getBoundingClientRect().bottom < top) low = mid + 1;
+        let probe = mid;
+        while (probe < high && tiles[probe].hidden) probe++;
+        if (probe < high && tiles[probe].getBoundingClientRect().bottom < top) low = probe + 1;
         else high = mid;
       }
-      for (let i = low; i < tiles.length; i += 1) {
-        const tile = tiles[i], rect = tile.getBoundingClientRect();
+      for (let i = low; i < tiles.length; i++) {
+        const tile = tiles[i];
+        if (tile.hidden) continue;
+        const rect = tile.getBoundingClientRect();
         if (rect.top > bottom) break;
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        near.add(tile);
-        updates.push({ tile, mounted: true, rect });
+        if (rect.width <= 0 || rect.height <= 0 || rect.bottom < top) continue;
+        const above = rect.bottom <= viewport.top;
+        const distance = Math.max(0, viewport.top - rect.bottom, rect.top - viewport.bottom);
+        if (!distance) {
+          visible.push({ tile, rect, mounted: true, priority: "high" });
+          continue;
+        }
+        // Do not build distant video frames just to prefetch still images.
+        const url = tile.dataset.url;
+        if (distance > 1000 && isVideoUrl(url) && !state.posterByImage.has(keyForUrl(url))) continue;
+        const ahead = above === range.reverse;
+        const priority = ahead && distance < 900 ? "auto" : "low";
+        (ahead ? forward : trailing).push({ tile, rect, mounted: true, distance, priority });
       }
     }
+    // Independent limits prevent rows crossing the back edge from repeatedly
+    // evicting and re-requesting the last row of the forward buffer.
+    const nearest = (a, b) => a.distance - b.distance;
+    const updates = visible.concat(forward.sort(nearest).slice(0, range.forwardLimit),
+      trailing.sort(nearest).slice(0, range.trailingLimit));
+    const keep = new Set(updates.map(item => item.tile));
+    const release = [];
     for (const tile of state.nearMediaTiles) {
-      if (near.has(tile)) continue;
-      const rect = tile.getBoundingClientRect();
-      if (!tile.isConnected || tile.hidden || rect.bottom < top || rect.top > bottom) {
-        updates.push({ tile, mounted: false, rect });
-      }
+      if (!keep.has(tile)) release.push({ tile, rect: tile.getBoundingClientRect() });
     }
-    // Finish geometry reads before replacing media and triggering layout.
-    for (const { tile, mounted, rect } of updates) {
-      if (mounted) state.nearMediaTiles.add(tile);
-      else state.nearMediaTiles.delete(tile);
-      setTileMediaMounted(tile, mounted, rect);
+    // Cancel obsolete work before requesting visible cards, then prefetch.
+    for (const { tile, rect } of release) {
+      state.nearMediaTiles.delete(tile);
+      setTileMediaMounted(tile, false, rect);
     }
-    if ((state.albumPreviews?.size || state.albumGridLoads?.size) && !isGenericX810114Page()) upgradeVisibleAlbumTiles(updates, viewport);
+    for (const { tile, rect, priority } of updates) {
+      state.nearMediaTiles.add(tile);
+      setTileMediaMounted(tile, true, rect, priority);
+    }
+    if (range.fast) {
+      if (state.albumGridLoads?.size) stopAlbumGridLoads();
+      scheduleTileMediaReconcile(320);
+    } else if ((state.albumPreviews?.size || state.albumGridLoads?.size) && !isGenericX810114Page()) {
+      upgradeVisibleAlbumTiles(visible, viewport);
+    }
     pumpVideoPreviewQueue();
   }
 
@@ -5925,6 +5993,9 @@
     state.tileMediaReconcileTimer = 0;
     state.tileMediaObserver?.disconnect();
     state.tileMediaObserver = null;
+    state.tileScrollTop = null;
+    state.tileScrollVelocity = 0;
+    state.tileScrollPeakUntil = 0;
     state.nearMediaTiles.clear();
     state.grid?.querySelectorAll('video, .xiv-preview-frame').forEach(media => {
       const video = media.__flowLensPreviewVideo || (media.tagName === "VIDEO" ? media : null);
@@ -9083,8 +9154,23 @@
 
   function onScroll() {
     if (!state.stage) return;
-    state.lastStageScrollAt = Date.now();
-    scheduleTileMediaReconcile();
+    const now = Date.now();
+    const position = state.stage.scrollTop;
+    const delta = position - (state.tileScrollTop ?? position);
+    const elapsed = Math.max(16, now - (state.lastStageScrollAt || 0));
+    if (delta) {
+      const speed = delta / Math.min(80, elapsed);
+      const previous = state.tileScrollVelocity || 0;
+      // Hold the peak briefly over uneven wheel events. A slower frame should
+      // not cancel a row that will be requested again on the next tick.
+      if (speed * previous <= 0 || now >= state.tileScrollPeakUntil || Math.abs(speed) >= Math.abs(previous)) {
+        state.tileScrollVelocity = speed;
+        state.tileScrollPeakUntil = now + 300;
+      }
+    }
+    state.tileScrollTop = position;
+    state.lastStageScrollAt = now;
+    scheduleTileMediaReconcile(Math.abs(delta) > state.stage.clientHeight / 2 ? 0 : 24);
     scheduleViewerPositionSave();
     pumpVideoPreviewQueue();
     const nearBottom = state.stage.scrollTop + state.stage.clientHeight > state.stage.scrollHeight - 1800;
