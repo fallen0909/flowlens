@@ -3107,6 +3107,8 @@
   function appendParkPage(feed, { items, posts, pairs, pageKey, total }) {
     for (const { poster, src, media } of posts) {
       const url = src || poster;
+      // The first page may already have DOM covers waiting for a video URL.
+      rememberMediaRatio(url, media.width, media.height);
       if (src) {
         const paired = pairs.get(poster);
         feed.sources.set(poster, paired);
@@ -3117,7 +3119,6 @@
       }
       if (state.imageKeys.has(keyForUrl(url))) continue;
       if (!addImage(url, "", src ? poster : "")) continue;
-      rememberMediaRatio(url, media.width, media.height);
       if (!src && poster.includes("?name=medium")) {
         state.highResByImage.set(keyForUrl(poster), poster.replace("?name=medium", "?name=large"));
       }
@@ -3229,12 +3230,14 @@
     const feed = state.parkFeed ||= createParkFeed(parkFeedEndpoint(doc));
     if (feed.page !== location.href) return;
     for (const cover of cards) {
-      const poster = cover.querySelector("img")?.src;
+      const image = cover.querySelector("img");
+      const poster = image?.src;
       if (!poster || !IMAGE_EXT.test(poster) || feed.seen.get(cover) === poster) continue;
       feed.seen.set(cover, poster);
       feed.covers.add(poster);
       const preview = cover.querySelector("video.preview")?.src?.split("#")[0];
       const src = isVideoUrl(preview) ? preview : cover.hasAttribute("data-watch") && feed.sources.get(poster);
+      rememberMediaRatio(src || poster, image.naturalWidth, image.naturalHeight);
       if (src) {
         addImage(src, "", poster);
       } else if (addImage(poster)) {
@@ -3292,7 +3295,12 @@
       if (state.root?.contains(img) || state.launch?.contains(img)) return;
       const url = imageCandidateFromImg(img, base);
       const detailUrl = absoluteUrl(closestHref(img, base), base);
-      if (isGoodImage(url, img) && addImage(url, detailUrl)) added += 1;
+      if (isGoodImage(url, img) && addImage(url, detailUrl)) {
+        if (img.naturalWidth > 1 && img.naturalHeight > 1 && (img.currentSrc || img.src) === url) {
+          rememberMediaRatio(url, img.naturalWidth, img.naturalHeight);
+        }
+        added += 1;
+      }
     });
 
     doc.querySelectorAll("video").forEach((video) => {
@@ -5969,22 +5977,25 @@
       state.masonryColumnHeights = columns.map((column) => columnHeight(column));
     }
     const columnHeights = state.masonryColumnHeights;
-    const widths = columns.map(column => column.clientWidth);
+    // Grid tracks have equal widths. For nearly level columns prefer reading
+    // order. A large height difference still wins, so short columns catch up.
+    const width = columns[0].clientWidth || 0;
     const gap = masonryGap();
     for (const tile of tiles) {
-      const index = shortestColumnIndex(columnHeights);
-      const height = tile.hidden ? 0 : estimatedTileHeight(tile, columns[index], widths[index], gap);
-      columns[index]?.appendChild(tile);
+      const height = tile.hidden ? 0 : estimatedTileHeight(tile, columns[0], width, gap);
+      // Keep the allowance within half the shorter edge of the next card.
+      const tolerance = Math.max(0, Math.min(width, height - gap) / 2);
+      const index = shortestColumnIndex(columnHeights, tolerance);
+      columns[index].appendChild(tile);
       columnHeights[index] += height;
     }
   }
 
-  function shortestColumnIndex(heights) {
-    let index = 0;
-    for (let i = 1; i < heights.length; i += 1) {
-      if (heights[i] < heights[index]) index = i;
-    }
-    return index;
+  function shortestColumnIndex(heights, tolerance = 0) {
+    const lowest = Math.min(...heights);
+    // Never place a second card while a column is empty.
+    const limit = lowest === 0 ? 0 : lowest + tolerance;
+    return heights.findIndex(height => height <= limit);
   }
 
   function columnHeight(column) {
@@ -6009,8 +6020,12 @@
       || ratioFromSize(sizeFromUrl(media?.currentSrc || media?.src || ""))
       || 0;
     const columnWidth = knownWidth || column?.clientWidth || Math.max(160, Math.floor((state.stage?.clientWidth || window.innerWidth || 1000) / Math.max(1, state.columns)));
-    const estimated = Math.max(96, Math.min(columnWidth / (ratio || 0.72), window.innerHeight * 0.82)) + (knownGap >= 0 ? knownGap : masonryGap());
-    tile.dataset.estimatedHeight = String(Math.round(estimated));
+    const height = Math.max(96, Math.min(columnWidth / (ratio || 0.72), window.innerHeight * 0.82));
+    const estimated = height + (knownGap >= 0 ? knownGap : masonryGap());
+    // Let skipped content reserve its own height instead of a fixed 340px.
+    // This does not set the height of the visible image or stretch the tile.
+    tile.style.containIntrinsicHeight = height + "px";
+    tile.dataset.estimatedHeight = String(estimated);
     return estimated;
   }
 
