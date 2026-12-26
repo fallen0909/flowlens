@@ -87,3 +87,65 @@ assert.equal(state.stage.scrollTop, 0);
 assert.equal(state.galleryQueueIndex, 1);
 assert.equal(location.pathname, "/creators");
 console.log("PASS mismatched author preserved current tiles and late responses cannot replace a newer creator");
+
+// A direct profile link previously navigated to /static/find-by-name-zh-cn.html.
+location.href = "https://flj-park.com/?code=8B02B8E8";
+Object.assign(state, { parkDirectory: false, pendingGalleryUrl: "", galleryQueueCursorUrl: "" });
+const storage = new Map();
+Object.assign(context, {
+  sessionStorage: { getItem: key => storage.get(key), removeItem: key => storage.delete(key) },
+  x810114QueueTarget: () => "", isGenericX810114Page: () => false,
+  refreshGalleryQueue: noop, rebuildGalleryQueueFromVisiblePage: noop
+});
+for (const name of ["startParkAuthors", "loadParkAuthors", "galleryQueueTarget", "navigateGalleryQueue"]) {
+  vm.runInContext(core.match(new RegExp("  (?:async )?function " + name + "\\([^]*?\\n  \\}"))[0], context);
+}
+assert(context.isQueueCandidateUrl(first));
+for (const path of ["/static/find-by-name-zh-cn.html", "/creators", "/privacy", "/?code=invalid"]) {
+  assert.equal(context.isQueueCandidateUrl(path), false);
+}
+context.startParkAuthors();
+const next = context.navigateGalleryQueue(1);
+assert.equal(requests.length, 4, "next while preloading shares the pending directory request");
+assert.equal(requests[3].url.pathname, "/api/creators");
+assert.equal(requests[3].url.searchParams.get("code"), "");
+const creator = code => ({ code, name: code, image: "https://cdn.test/a.jpg" });
+requests[3].resolve({ ok: true, json: async () => ({
+  total: 5, items: [{ ...creator("AA123456"), flagged: true }, creator("a0b1c2d3"), creator("A0B1C2D3"), creator("DEADBEEF")]
+}) });
+await next;
+assert.deepEqual(Array.from(state.galleryQueue), [location.href, first, second]);
+assert.equal(visits.at(-1), first);
+await context.navigateGalleryQueue(-1);
+assert.equal(visits.at(-1), location.href);
+await context.navigateGalleryQueue(-1);
+assert.equal(visits.at(-1), second);
+const moreAuthors = context.navigateGalleryQueue(1);
+assert.equal(requests[4].url.searchParams.get("offset"), "4");
+requests[4].resolve({ ok: true, json: async () => ({ total: 5, items: [creator("AA123457")] }) });
+await moreAuthors;
+assert.equal(visits.at(-1), location.origin + "/?code=AA123457");
+console.log("PASS profile page rejects help links, supports next/previous during preload and pages by raw author offset");
+
+storage.set("flowlens-park-directory", JSON.stringify({
+  code: "8B02B8E8", rows: [["DEADBEEF", "Previous"], ["8B02B8E8", "Current"], ["A0B1C2D3", "Next"]],
+  query: "?sort=new&city=test", offset: 3, done: false, at: Date.now()
+}));
+context.startParkAuthors();
+assert.deepEqual(Array.from(state.galleryQueue), [second, location.href, first]);
+assert.equal(state.parkAuthors.endpoint.searchParams.get("city"), "test");
+assert.equal(storage.size, 0);
+await context.navigateGalleryQueue(-1);
+assert.equal(visits.at(-1), second);
+context.startParkAuthors();
+await context.navigateGalleryQueue(1);
+assert.equal(visits.at(-1), first);
+const lateList = context.navigateGalleryQueue(1);
+assert.equal(requests[5].url.searchParams.get("offset"), "3");
+state.parkAuthors.controller.abort();
+state.parkAuthors = null;
+requests[5].resolve({ ok: true, json: async () => ({ total: 4, items: [creator("AA123458")] }) });
+await lateList;
+assert.equal(visits.at(-1), first);
+assert.deepEqual(Array.from(state.galleryQueue), [second, location.href, first]);
+console.log("PASS profile inherits filtered order on reopen and ignores late directory responses after close");

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens desktop
 // @namespace    local.flowlens.desktop
-// @version      2.0.31
+// @version      2.0.32
 // @description  FlowLens desktop release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.31";
+  const VERSION = "2.0.32";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-26", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -1609,6 +1609,8 @@
     collectionBase: "",
     x810114ApiMode: false,
     parkDirectory: location.hostname === "flj-park.com" && /^\/creators\/?$/.test(location.pathname),
+    parkAuthors: null,
+    parkDirectoryContext: null,
     parkWaitingForCreators: false,
     parkLoadingMore: null,
     parkFeed: null,
@@ -2260,7 +2262,7 @@
       const path = parsed.pathname;
       const current = new URL(location.href);
       if (/\.(?:avif|gif|jpe?g|png|webp|mp4|webm|mov|m4v)$/i.test(path)) return false;
-      if (host === "flj-park.com" && current.origin === parsed.origin && /^\/creators\/?$/.test(current.pathname)) {
+      if (host === "flj-park.com" && current.origin === parsed.origin) {
         return path === "/" && /^[a-f0-9]{8}$/i.test(parsed.searchParams.get("code") || "");
       }
       // 自拍图库 uses opaque internationalized hostnames, but its gallery pages
@@ -2598,6 +2600,7 @@
 
   function refreshGalleryQueue(doc = state.galleryDocument || document, base = state.galleryDocumentUrl || location.href) {
     if (state.parkDirectory) return refreshParkCreators();
+    if (location.hostname === "flj-park.com" && location.pathname === "/") return;
     // Pagination can add media, but must not replace the current group's navigation.
     if (state.galleryDocument && doc !== state.galleryDocument && sameGalleryPage(base, activeGalleryQueueUrl()) && !samePageUrl(base, activeGalleryQueueUrl())) return;
     rememberGalleryQueueTitles(doc, base);
@@ -2658,7 +2661,7 @@
   }
 
   function rebuildGalleryQueueFromVisiblePage() {
-    if (state.parkDirectory) return;
+    if (state.parkDirectory || state.parkAuthors) return;
     const visibleDocument = state.galleryDocument || document;
     const visibleBase = state.galleryDocumentUrl || location.href;
     rememberGalleryQueueTitles(visibleDocument, visibleBase);
@@ -2815,7 +2818,7 @@
     const index = state.galleryQueueIndex >= 0 ? state.galleryQueueIndex + 1 : 0;
     state.root?.querySelectorAll('[data-xiv="prev-set"], [data-xiv="next-set"]').forEach((button) => {
       const label = button.dataset.xiv === "prev-set" ? "上一组" : "下一组";
-      const canSwitch = hasQueue || (canLoadCreators && button.dataset.xiv === "next-set");
+      const canSwitch = hasQueue || (state.parkAuthors && !state.parkAuthors.done) || (canLoadCreators && button.dataset.xiv === "next-set");
       const disabled = !canSwitch && !allowRefreshClick;
       if (button.disabled !== disabled) button.disabled = disabled;
       const enabled = canSwitch ? "true" : "false";
@@ -2918,7 +2921,7 @@
   function galleryQueueDisplayUrl(url) {
     try {
       const parsed = new URL(url, location.href);
-      if (state.parkDirectory) return parsed.hostname + parsed.pathname + parsed.search;
+      if (state.parkDirectory || state.parkAuthors) return parsed.hostname + parsed.pathname + parsed.search;
       return `${parsed.hostname}${decodeURIComponent(parsed.pathname)}`;
     } catch {
       return String(url || "");
@@ -3000,6 +3003,7 @@
     }
     refreshGalleryQueue();
     rebuildGalleryQueueFromVisiblePage();
+    if (state.parkAuthors && state.galleryQueue.length < 2) void loadParkAuthors(state.parkAuthors);
     closePanels("queue");
     state.galleryQueuePanel.dataset.open = "true";
     renderGalleryQueuePanel();
@@ -3132,7 +3136,7 @@
       return false;
     }
 
-    if (state.parkDirectory) return loadParkCreatorInPlace(targetUrl);
+    if (state.parkDirectory || state.parkAuthors) return loadParkCreatorInPlace(targetUrl);
     if (isSelfieGalleryQueueUrl(targetUrl)) {
       return loadSelfieGalleryQueueTargetInPlace(targetUrl);
     }
@@ -3415,6 +3419,21 @@
   }
 
   async function navigateGalleryQueue(delta) {
+    if (state.parkAuthors) {
+      const authors = state.parkAuthors;
+      const cursor = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
+      const index = galleryQueueIndexForUrl(state.galleryQueue, cursor);
+      if (!authors.done && (state.galleryQueue.length < 2 || (delta > 0 && index === state.galleryQueue.length - 1))) {
+        const generation = state.gallerySwitchGeneration;
+        updateStatus("正在加载作者列表…");
+        const added = await loadParkAuthors(authors);
+        if (!state.active || authors !== state.parkAuthors || generation !== state.gallerySwitchGeneration) return;
+        if (!added && !authors.done) {
+          updateStatus("暂未加载到新作者，请再点一次切组重试");
+          return;
+        }
+      }
+    }
     if (state.parkDirectory && delta > 0) {
       const cursor = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
       const more = document.querySelector("#more:not([hidden])");
@@ -4238,6 +4257,107 @@
     return pairs;
   }
 
+  // A native directory click navigates to a new document. Pass the order to
+  // that tab only, without saving a browsing history or any media URLs.
+  function rememberParkDirectory(event) {
+    const card = event.target.closest?.("#grid article.creator .cover, #grid article.creator .title")?.closest("article.creator");
+    const code = card?.querySelector(".save-creator[data-id]")?.dataset.id?.toUpperCase();
+    if (!code || state.active) return;
+    refreshParkCreators();
+    const index = state.galleryQueue.indexOf(location.origin + "/?code=" + code);
+    if (index < 0) return;
+    const rows = state.galleryQueue.map(url => [new URL(url).searchParams.get("code"), state.galleryQueueTitles.get(url)]);
+    const resource = performance.getEntriesByType("resource").reverse()
+      .find(entry => entry.name.startsWith(location.origin + "/api/creators?"));
+    const query = resource ? new URL(resource.name).search : "";
+    const offset = document.querySelectorAll("#grid article.creator").length;
+    const more = document.querySelector("#more");
+    const done = !more || more.hidden || !query;
+    try {
+      sessionStorage.setItem("flowlens-park-directory", JSON.stringify({ code, rows, query, offset, done, at: Date.now() }));
+    } catch {}
+  }
+
+  function startParkAuthors() {
+    state.parkAuthors?.controller.abort();
+    state.parkAuthors = null;
+    state.galleryQueue = [];
+    state.galleryQueueIndex = -1;
+    const code = new URL(location.href).searchParams.get("code")?.toUpperCase();
+    if (!/^[A-F0-9]{8}$/.test(code || "")) {
+      syncGalleryQueueButtons();
+      return;
+    }
+    const url = location.origin + "/?code=" + code;
+    const endpoint = new URL("/api/creators", location.origin);
+    endpoint.search = new URLSearchParams({ tab: "places", sort: "hot", type: "", lang: "", area: "", city: "", q: "", code: "" });
+    const authors = state.parkAuthors = {
+      controller: new AbortController(), endpoint, offset: 0, done: false, loading: null, page: location.href
+    };
+    state.galleryQueueCurrentUrl = url;
+    const title = document.querySelector("#grid article .meta button")?.textContent.trim();
+    state.galleryQueueTitles.set(url, title || code);
+    try {
+      if (state.parkDirectoryContext?.code !== code) {
+        const saved = JSON.parse(sessionStorage.getItem("flowlens-park-directory") || "null");
+        sessionStorage.removeItem("flowlens-park-directory");
+        state.parkDirectoryContext = saved?.code === code && Date.now() - saved.at < 60000 ? saved : null;
+      }
+      const saved = state.parkDirectoryContext;
+      if (Array.isArray(saved?.rows) && saved.rows.length <= 10000 && saved.rows.some(row => row?.[0] === code)
+        && (saved.rows.length > 1 || !saved.done)) {
+        const query = new URLSearchParams(saved.query);
+        for (const key of ["sort", "type", "lang", "area", "city", "q"]) {
+          if (query.has(key)) endpoint.searchParams.set(key, query.get(key));
+        }
+        for (const row of saved.rows) {
+          if (!Array.isArray(row)) continue;
+          const [id, name] = row;
+          if (!/^[A-F0-9]{8}$/.test(id) || typeof name !== "string") continue;
+          const target = location.origin + "/?code=" + id;
+          state.galleryQueue.push(target);
+          state.galleryQueueTitles.set(target, name.slice(0, 100));
+        }
+        authors.offset = Number(saved.offset) || 0;
+        authors.done = !!saved.done;
+      }
+    } catch {}
+    if (!state.galleryQueue.includes(url)) state.galleryQueue.unshift(url);
+    state.galleryQueueCurrentTitle = state.galleryQueueTitles.get(url);
+    state.galleryQueueIndex = state.galleryQueue.indexOf(url);
+    syncGalleryQueueButtons();
+    if (!authors.offset) void loadParkAuthors(authors);
+  }
+
+  // Direct links lack a directory. Keep the current author, then use the
+  // site's popular list. Its offset is independent of the photo feed.
+  function loadParkAuthors(authors) {
+    if (authors.done) return false;
+    if (authors.loading) return authors.loading;
+    authors.loading = fetchParkPage(authors, authors.controller.signal).then(data => {
+      if (!state.active || state.parkAuthors !== authors || location.href !== authors.page
+        || data?.error || !Array.isArray(data?.items)) return false;
+      const previousSize = state.galleryQueue.length;
+      const queue = new Set(authors.offset ? state.galleryQueue : []);
+      for (const item of data.items) {
+        if (!item?.image || item.review || item.flagged || !/^[a-f0-9]{8}$/i.test(item.code)) continue;
+        const url = location.origin + "/?code=" + item.code.toUpperCase();
+        queue.add(url);
+        state.galleryQueueTitles.set(url, String(item.name || item.code).slice(0, 100));
+        if (/^https?:\/\//i.test(item.image)) state.galleryQueueCovers.set(url, item.image);
+      }
+      const current = activeGalleryQueueUrl();
+      const prepend = !authors.offset && !queue.has(current);
+      authors.offset += data.items.length;
+      authors.done = !data.items.length || authors.offset >= Number(data.total);
+      state.galleryQueue = prepend ? [current, ...queue] : [...queue];
+      state.galleryQueueIndex = galleryQueueIndexForUrl(state.galleryQueue, current);
+      syncGalleryQueueButtons();
+      return state.galleryQueue.length > previousSize;
+    }).catch(() => false).finally(() => { authors.loading = null; });
+    return authors.loading;
+  }
+
   // Keep the host's current sort, filters and scroll position intact.
   function refreshParkCreators() {
     const creators = new Set();
@@ -4314,6 +4434,8 @@
 
     saveViewerPosition();
     closeLightbox(false);
+    // The host DOM still contains the original author's cards.
+    if (state.parkAuthors) stopGenericObserver();
     clearTimeout(state.restoreTimer);
     clearTimeout(state.positionSaveTimer);
     state.restorePosition = null;
@@ -8309,6 +8431,9 @@
       acquirePageLock();
     }
 
+    if (location.hostname === "flj-park.com" && location.pathname === "/") {
+      startParkAuthors();
+    }
     if (state.parkDirectory) {
       state.parkWaitingForCreators = true;
       refreshParkCreators();
@@ -8343,6 +8468,8 @@
     if (!state.root) return;
     state.parkWaitingForCreators = false;
     state.parkLoadingMore?.abort();
+    state.parkAuthors?.controller.abort();
+    state.parkAuthors = null;
     state.viewerClosedAtUrl = location.href;
     state.navigationGeneration += 1;
     state.navigationController?.abort();
@@ -10374,7 +10501,7 @@
     const adapters = [];
     if (isGenericX810114Page()) adapters.push("x.810114 通用页");
     if (isX810114ProfilePage()) adapters.push("x.810114 主页队列");
-    if (state.parkDirectory) adapters.push("FLJ 作者切组");
+    if (state.parkDirectory || state.parkAuthors) adapters.push("FLJ 作者切组");
     if (state.parkFeed) adapters.push("FLJ 分页与视频");
     if (isXchinaPhotoUrl(state.galleryQueueCurrentUrl || location.href)) adapters.push("xchina 图库");
     if (isPhotoGalleryPage(state.galleryQueueCurrentUrl || location.href)) adapters.push("分页图库");
@@ -10434,6 +10561,7 @@
     });
   }
 
+  if (state.parkDirectory) document.addEventListener("click", rememberParkDirectory, true);
   installControlApi();
   window.addEventListener("flowlens:settings-updated", () => { loadSettings(); if (state.root) applySettings(); });
   ensureUi();
@@ -14000,5 +14128,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.31";
+  window.__FLOWLENS_VERSION__ = "2.0.32";
 })();
