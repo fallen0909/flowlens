@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens mobile
 // @namespace    local.flowlens.mobile.all
-// @version      2.0.36
+// @version      2.0.37
 // @description  FlowLens mobile release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.36";
+  const VERSION = "2.0.37";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-26", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -5137,7 +5137,11 @@
     const pathRe = /\/photos\d*\/[A-Za-z0-9_-]+\/[^"'()<>\\\s]+\.(?:avif|jpe?g|png|webp)(?:\?[^"'()<>\\\s]*)?/gi;
     for (const re of [directRe, pathRe]) {
       let match;
-      while ((match = re.exec(normalizedHtml))) remember(match[0]);
+      while ((match = re.exec(normalizedHtml))) {
+        // /video-posters/photos/<id>/00001.webp is not /photos/<id>/00001.jpg.
+        if (re === pathRe && match.index && /[\w./-]/.test(normalizedHtml[match.index - 1])) continue;
+        remember(match[0]);
+      }
     }
 
     const noMatch = normalizedHtml.match(/\bNo\.\s*(\d{1,6})\b/i) || normalizedHtml.match(/(?:第|序号|编号)\s*(\d{1,6})\s*(?:张|图|P)?/i);
@@ -5169,6 +5173,35 @@
     const nodes = Array.from(doc.querySelectorAll?.(selectors) || [])
       .filter((node) => !node.closest?.("header, footer, nav, aside, [class*='related' i], [class*='recommend' i], [class*='popular' i], [class*='sidebar' i], [class*='list' i]"));
     return nodes.length ? nodes : [doc.body || doc.documentElement];
+  }
+
+  // The album player precedes #pics. Only accept actual video sources in
+  // this album's media directory, never a poster, promotion or related card.
+  function collectXchinaVideos(doc, base, album, accept) {
+    let added = 0;
+    const seen = new Set();
+    for (const video of doc.querySelectorAll("video")) {
+      if (video.closest("#xiv-root, aside, footer, nav, #comments, [data-ad], [data-ad-slot], [id^='core-zone-'], a[href]")) continue;
+      const sources = [video.currentSrc];
+      for (const node of [video, ...video.querySelectorAll("source")]) {
+        for (const attr of ["src", "data-src", "data-url"]) sources.push(node.getAttribute(attr));
+      }
+      for (const raw of sources) {
+        const url = absoluteUrl(raw, /^\/photos\d*\//i.test(raw) ? "https://img.xchina.io" : base);
+        if (!/^https?:\/\/img\.xchina\.io\/photos\d*\/[^/]+\/[^/?#]+(?:[?#]|$)/i.test(url)
+          || !isVideoUrl(new URL(url).pathname) || siteAlbumIdFromUrl(url) !== album || isAdMediaUrl(url)) continue;
+        // Each page can repeat the player with a refreshed query signature.
+        const path = new URL(url).pathname;
+        if (seen.has(path) || (accept === addImage && state.images.some(item =>
+          isVideoUrl(item) && new URL(item).pathname === path))) break;
+        seen.add(path);
+        const poster = absoluteUrl(video.getAttribute("poster") || video.getAttribute("data-poster"), base);
+        const cover = /^https?:\/\/img\.xchina\.io\//i.test(poster) && siteAlbumIdFromUrl(poster) === album ? poster : "";
+        if (accept(url, "", cover)) added += 1;
+        break;
+      }
+    }
+    return added;
   }
 
   function collectXchinaPhotoUrls(doc, base, accept = addImage) {
@@ -5207,7 +5240,7 @@
       });
     }
 
-    let added = 0;
+    let added = collectXchinaVideos(doc, base, album, accept);
     for (const url of urls) {
       // A navigation probe must not mutate the active gallery.
       if (accept === addImage && previews.has(url)) state.albumPreviews.set(url, previews.get(url));
@@ -6238,8 +6271,9 @@
     const base = doc.documentElement?.dataset?.xivBase || location.href;
     if (isPornpicsGalleryPage(base)) return;
     if (isXchinaPhotoUrl(base) && !xchinaPhotoInfo(base).legacy) {
-      for (const node of doc.querySelectorAll("header .tabular-nums, header h1 + div span")) {
-        const count = Number((node.textContent || "").trim().match(/^(\d{1,5})\s*P\b/i)?.[1] || 0);
+      for (const node of doc.querySelectorAll("header .tabular-nums, header h1 + div span, h1 + div")) {
+        const match = (node.textContent || "").match(/\b(\d{1,5})\s*P\b(?:\s*\+\s*(\d{1,4})\s*V\b)?/i);
+        const count = Number(match?.[1] || 0) + Number(match?.[2] || 0);
         if (count > state.expectedImages && count < 20000) state.expectedImages = count;
       }
       return;
@@ -14676,5 +14710,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.36";
+  window.__FLOWLENS_VERSION__ = "2.0.37";
 })();

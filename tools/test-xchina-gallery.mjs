@@ -15,7 +15,7 @@ const names = [
   'absoluteUrl', 'normalizedPageUrl', 'samePageUrl', 'xchinaPhotoInfo', 'isXchinaPhotoUrl',
   'isQueueCandidateUrl', 'xchinaAdjacentLinksFromDocument', 'isPhotoGalleryPage', 'isKnownGalleryUrl',
   'siteAlbumIdFromUrl', 'siteAlbumPageNumberFromUrl', 'siteAlbumOriginalImageUrl',
-  'siteAlbumImageUrlFromRaw', 'siteAlbumDirectImageCandidates', 'xchinaMainContainers',
+  'siteAlbumImageUrlFromRaw', 'siteAlbumDirectImageCandidates', 'xchinaMainContainers', 'collectXchinaVideos',
   'isKnownXchinaPromoImage', 'closestText', 'unescapeEmbeddedUrl',
   'collectXchinaPhotoUrls', 'collectFromDocument', 'collectFallbackImageUrls', 'rememberExpectedImageCount',
   'discoverXchinaPageLinks', 'discoverPageLinksFromDocument', 'discoverNearbyPages',
@@ -40,8 +40,8 @@ function context() {
     activeGalleryQueueUrl: () => base, isZttaotuUrl: () => false,
     isPornpicsGalleryPage: () => false, isCloudDriveFilesPage: () => false, isBuonduaPage: () => false,
     collectVideoPosters() {}, refreshGalleryQueue() {}, renderImages() {}, applyMediaFilter() {}, updateStatus() {}, debugLog() {},
-    isAdMedia: () => false,
-    isMediaUrl: url => /\.(?:jpg|webp|png)(?:[?#]|$)/i.test(url), isVideoUrl: () => false,
+    isAdMedia: () => false, isAdMediaUrl: () => false,
+    isMediaUrl: url => /\.(?:jpg|webp|png)(?:[?#]|$)/i.test(url), isVideoUrl: url => /\.(mp4|webm)(?:[?#]|$)/i.test(url),
     isFavoriteImageUrl: url => /\.(?:jpg|webp|png)(?:[?#]|$)/i.test(url), backgroundImageUrls: () => [],
     addImage(url) { if (state.images.includes(url)) return false; state.images.push(url); return true; },
     fetchSameOriginDocumentViaFrame: async () => { throw new Error('frame unavailable'); }
@@ -83,6 +83,40 @@ function context() {
   c.collectFallbackImageUrls(c.document, base); assert.equal(c.state.images.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(c.xchinaAdjacentLinksFromDocument(c.document, base))), {previous:'',next:''});
   console.log('PASS new/legacy URLs, sidebar/HTML fallback exclusion, lazy image URLs, 16 bounded pages, no duplicate refresh');
+}
+
+{
+  const c = context();
+  const media = "https://img.xchina.io/photos/6a180f8c1ac36/";
+  const clip = media + "00001.mp4?sig=abc%2F123";
+  const poster = media.replace("/photos/", "/video-posters/photos/") + "00001.webp";
+  const player = '<video class="aspect-video w-full" controls preload="metadata" playsinline src="' + clip + '" poster="' + poster + '"></video>';
+  const page = htmlFor(1).replace("32P", "32P + 1V").replace('<section id="pics">', [
+    '<video src="' + media.replace("1ac36", "fffff") + '00002.mp4"></video>',
+    '<video src="https://ads.test/photos/6a180f8c1ac36/00003.mp4"></video>',
+    '<aside><video src="' + media + '00004.mp4"></video></aside>',
+    '<div data-ad><video src="' + media + '00005.mp4"></video></div>',
+    '<div class="overflow-hidden rounded-xl bg-black">' + player + '</div>',
+    '<section id="pics">'
+  ].join(""));
+  const doc = docFor(page);
+  const found = [];
+  assert.equal(c.collectXchinaPhotoUrls(doc, base, (url, detail, cover) => { found.push([url,cover]); return true; }), 3);
+  assert.deepEqual(found[0], [clip, poster]);
+  assert.equal(c.state.images.length, 0, "navigation checks must not insert media");
+  c.collectFromDocument(doc, base);
+  assert.equal(c.state.expectedImages, 33);
+  assert.equal(c.state.images.length, 3, "poster must not create an extra JPG");
+  assert.equal(c.state.images[0], clip);
+  assert.equal(c.state.albumPreviews.size, 2);
+  const page2 = htmlFor(2).replace("<main>", "<main>" + player.replace("abc", "new"));
+  c.collectFromDocument(docFor(page2), base+"/2");
+  assert.equal(c.state.images.length, 5);
+  assert.equal(c.state.images.filter(c.isVideoUrl).length, 1);
+  const lazy = docFor('<video src="blob:https://xchina.co/xyz"><source data-src="' + media + '00002.mp4"></video>');
+  assert.equal(c.collectXchinaPhotoUrls(lazy, base), 1);
+  assert.equal(c.state.images.at(-1), media + "00002.mp4");
+  console.log("PASS album player before #pics, posters, signed pagination, lazy sources, unrelated video rejection");
 }
 
 for (const kind of ['path', 'query-p', 'legacy']) {
