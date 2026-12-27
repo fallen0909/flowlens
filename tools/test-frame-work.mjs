@@ -5,20 +5,44 @@ import { parseHTML } from 'linkedom';
 const core = fs.readFileSync(new URL('../src/core/flowlens-core.js', import.meta.url), 'utf8');
 const extract = name => core.match(new RegExp(`  (?:async )?function ${name}\\([^]*?\\n  \\}`))[0];
 {
+  let reads = 0;
+  const state = { images: [], imageIndexByKey: new Map(), rejectedCount: 0, collectedCount: 0 };
+  const c = { state, normalizeMediaUrl: x => x, isBlockedZttaotuImage: () => false, isKnownXchinaPromoImage: () => false,
+    keyForUrl(url) { reads++; return url.split('#')[0]; }, rememberDetailUrl() {}, rememberPosterUrl() {},
+    mediaQualityScore: url => url.endsWith('#full') ? 2 : 1, updateRenderedTileUrl() {} };
+  vm.runInNewContext(['addImage', 'rejectImage'].map(extract).join('\n'), c);
+  for (let i = 0; i < 3000; i++) c.addImage('photo-' + i);
+  reads = 0;
+  for (let i = 0; i < 3000; i++) assert.equal(c.addImage('photo-' + i), false);
+  assert.equal(reads, 3000);
+  assert.equal(c.addImage('photo-0#full'), false);
+  c.rejectImage('photo-0');
+  assert.equal(state.images[0], 'photo-0#full');
+  assert.equal(state.images.length, 3000);
+  console.log('PASS indexed deduplication and stale thumbnail errors after original upgrade');
+}
+{
   let keyReads = 0, indexSyncs = 0, scans = 0;
-  const state = { grid: { querySelector() { return null; } }, images: [], imageKeys: new Set(), renderedKeys: new Set(), renderQueue: [], mediaFilter: 'all', counter: { textContent: '' }, rejectedCount: 0 };
+  const state = { grid: { querySelector() { return null; } }, images: [], imageIndexByKey: new Map(), renderedKeys: new Set(), renderQueue: [], mediaFilter: 'all', counter: { textContent: '' }, rejectedCount: 0 };
   const c = { state, CSS: { escape: value => value }, keyForUrl(value) { keyReads++; return value; },
     scheduleRenderQueue() {}, syncTileIndexes() { indexSyncs++; }, scheduleRestoreViewerPosition() {}, layoutMasonry() {},
     filteredImages() { scans++; return state.images; }, isPornpicsGalleryPage: () => false };
   vm.createContext(c); vm.runInContext(['renderImages','rejectImage','updateCounter'].map(extract).join('\n'), c);
   for (let i = 0; i < 150; i++) {
-    state.images.push(...Array.from({length: 20}, (_, j) => `photo-${i*20+j}`)); c.renderImages();
+    for (let j = 0; j < 20; j++) {
+      const url = "photo-" + state.images.length;
+      state.imageIndexByKey.set(url, state.images.length);
+      state.images.push(url);
+    }
+    c.renderImages();
   }
   assert.equal(keyReads, 3000); assert.equal(indexSyncs, 0); assert.equal(scans, 0);
   assert.equal(state.renderQueue.length, 3000);
   c.renderImages(); assert.equal(keyReads, 3000);
   c.rejectImage('photo-1');
   assert.equal(state.renderQueue.length, 2999); assert.equal(indexSyncs, 1);
+  assert.equal(state.imageIndexByKey.get('photo-2'), 1);
+  assert.equal(state.imageIndexByKey.get('photo-2999'), 2998);
   assert(state.renderQueue.every(item => state.images[item.index] === item.url));
   c.renderImages(); assert.equal(state.renderQueue.length, 2999);
   state.mediaFilter = 'image'; c.updateCounter(); assert.equal(scans, 1);

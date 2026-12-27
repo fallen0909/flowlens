@@ -5,7 +5,7 @@ const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(await readFile(resolve(root, "version.json"), "utf8"));
 const version = manifest.version;
 
-if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Invalid version: ${version}`);
+if (!/^\d+\.\d+\.\d$/.test(version)) throw new Error(`Expected major.minor.patch with a single patch digit, got ${version}`);
 if (manifest.desktop?.version !== version || manifest.mobile?.version !== version) {
   throw new Error("version.json desktop/mobile versions must match the release version");
 }

@@ -5,7 +5,7 @@ import vm from "node:vm";
 const core = fs.readFileSync(new URL("../src/core/flowlens-core.js", import.meta.url), "utf8");
 const location = new URL("https://flj-park.com/?code=ABCDEF01");
 const state = {
-  active: true, images: [], imageKeys: new Set(), highResByImage: new Map(), renderQueue: [],
+  active: true, images: [], imageIndexByKey: new Map(), highResByImage: new Map(), renderQueue: [],
   stage: { scrollHeight: 7000, scrollTop: 0, clientHeight: 800 }, collectionController: new AbortController()
 };
 const resources = [
@@ -27,7 +27,7 @@ const context = vm.createContext({
   setTimeout(fn) {timers.set(++timerId, fn);return timerId;}, clearTimeout(id) {timers.delete(id);},
   absoluteUrl: value => value, keyForUrl: url => url,
   updateStatus() {}, renderImages() {}, scheduleTileMediaReconcile() {}, rememberMediaRatio() {},
-  addImage(url) { state.images.push(url); state.imageKeys.add(url); return true; },
+  addImage(url) { state.images.push(url); state.imageIndexByKey.set(url, state.images.length - 1); return true; },
   fetch: async raw => {
     const url = new URL(raw);
     const start = Number(url.searchParams.get("offset"));
@@ -76,7 +76,7 @@ for(let i=0;i<10;i++) await Promise.all([load(),load()]);
 assert.deepEqual(calls,[0,24,24,48,72,96,120,144,168]);
 assert.equal(feed.done,true);
 assert.equal(state.images.length,181);
-assert.equal(state.imageKeys.size,181);
+assert.equal(state.imageIndexByKey.size,181);
 assert.equal(state.expectedImages,181);
 assert.equal(state.images[180],row(180).media[1].src);
 assert.equal(state.highResByImage.get(state.images[179]), state.images[179].replace("medium","large"));

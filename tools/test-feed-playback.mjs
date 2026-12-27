@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const code = fs.readFileSync(new URL("../src/core/flowlens-core.js", import.meta.url), "utf8");
-const state = { images: [], imageKeys: new Set() };
+const state = { images: [], imageIndexByKey: new Map() };
 const page = new URL("https://x.810114.xyz/Example");
 const calls = [];
 const context = vm.createContext({
@@ -11,7 +11,7 @@ const context = vm.createContext({
   keyForUrl: url => url, absoluteUrl: (url, base) => new URL(url, base).href,
   isFavoriteImageUrl: () => true, siteAlbumOriginalImageUrl: url => url,
   isBlockedPromoItem: () => false, updateStatus() {}, renderImages() {},
-  addImage(url) { state.images.push(url); state.imageKeys.add(url); return true; },
+  addImage(url) { state.images.push(url); state.imageIndexByKey.set(url, state.images.length - 1); return true; },
   openLightbox: index => calls.push(index),
   imageDimensions: async url => { throw new Error("unrelated probe: " + url); }
 });

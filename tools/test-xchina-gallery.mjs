@@ -12,7 +12,7 @@ const base = 'https://xchina.co/photo/6a180f8c1ac36';
 const htmlFor = page => fixture.replaceAll('{{FIRST}}', String(page * 2 - 1).padStart(4, '0')).replaceAll('{{SECOND}}', String(page * 2).padStart(4, '0'));
 const docFor = (html = htmlFor(1)) => parseHTML(html).document;
 const names = [
-  'absoluteUrl', 'normalizedPageUrl', 'samePageUrl', 'xchinaPhotoInfo', 'isXchinaPhotoUrl',
+  'isAdMediaUrl', 'isJavbusPage', 'absoluteUrl', 'normalizedPageUrl', 'samePageUrl', 'xchinaPhotoInfo', 'isXchinaPhotoUrl',
   'isQueueCandidateUrl', 'xchinaAdjacentLinksFromDocument', 'isPhotoGalleryPage', 'isKnownGalleryUrl',
   'siteAlbumIdFromUrl', 'siteAlbumPageNumberFromUrl', 'siteAlbumOriginalImageUrl',
   'siteAlbumImageUrlFromRaw', 'siteAlbumDirectImageCandidates', 'xchinaMainContainers', 'collectXchinaVideos',
@@ -40,13 +40,13 @@ function context() {
     activeGalleryQueueUrl: () => base, isZttaotuUrl: () => false,
     isPornpicsGalleryPage: () => false, isCloudDriveFilesPage: () => false, isBuonduaPage: () => false,
     collectVideoPosters() {}, refreshGalleryQueue() {}, renderImages() {}, applyMediaFilter() {}, updateStatus() {}, debugLog() {},
-    isAdMedia: () => false, isAdMediaUrl: () => false,
+    isAdMedia: url => c.isAdMediaUrl(url),
     isMediaUrl: url => /\.(?:jpg|webp|png)(?:[?#]|$)/i.test(url), isVideoUrl: url => /\.(mp4|webm)(?:[?#]|$)/i.test(url),
     isFavoriteImageUrl: url => /\.(?:jpg|webp|png)(?:[?#]|$)/i.test(url), backgroundImageUrls: () => [],
     addImage(url) { if (state.images.includes(url)) return false; state.images.push(url); return true; },
     fetchSameOriginDocumentViaFrame: async () => { throw new Error('frame unavailable'); }
   };
-  for (const name of ['BAD_IMAGE_RE','BLOCKED_PROMO_TEXT_RE','GALLERY_FETCH_BATCH','SITE_ALBUM_FETCH_BATCH','PAGE_RE','GALLERY_ROOT_RE','ZTTAOTU_PAGE_RE','SELFIE_GALLERY_PATH_RE','STATIC_ASSET_RE']) {
+  for (const name of ['AD_HOST_RE','AD_PATH_RE','PROMO_LINK_RE','BAD_IMAGE_RE','BLOCKED_PROMO_TEXT_RE','GALLERY_FETCH_BATCH','SITE_ALBUM_FETCH_BATCH','PAGE_RE','GALLERY_ROOT_RE','ZTTAOTU_PAGE_RE','SELFIE_GALLERY_PATH_RE','STATIC_ASSET_RE']) {
     const match = core.match(new RegExp(`  const ${name} = ([^]*?);`));
     c[name] = vm.runInNewContext(match[1]);
   }
@@ -61,6 +61,27 @@ function context() {
   };
   c.timers = timers;
   return c;
+}
+
+{
+  const c = context();
+  const id = "6a180fad1ac36";
+  const media = "https://img.xchina.io/photos2/" + id + "/";
+  const clips = [media + "0001.mp4", media + "0002.mp4"];
+  const doc = docFor(htmlFor(1).replaceAll("6a180f8c1ac36", id)
+    .replace("32P", "554P + 2V")
+    .replace('<section id="pics">', clips.map(src => '<video src="' + src + '"></video>').join("") + '<section id="pics">')
+    .replace('</main>', '<img src="' + media + '0508_600x0.webp"></main>'));
+  assert(!c.isAdMediaUrl(media + '0001.jpg'));
+  assert(!c.isAdMediaUrl(media.replace('/photos2/', '/video-posters/photos2/') + '0001.webp'));
+  assert(c.isAdMediaUrl(media + 'banner.jpg'));
+  assert(c.isAdMediaUrl(media + '0001.jpg?promo=true'));
+  assert(c.isAdMediaUrl('https://adserver.test/a.jpg'));
+  c.collectFromDocument(doc, "https://xchina.co/photo/" + id);
+  assert.deepEqual(c.state.images, [...clips, media + '0001.jpg', media + '0002.jpg']);
+  assert.equal(c.state.expectedImages, 556);
+  assert.equal(c.state.albumPreviews.size, 2);
+  console.log('PASS hexadecimal album IDs containing ad, scoped photos and active promo checks');
 }
 
 {
@@ -164,6 +185,9 @@ for (const kind of ['path', 'query-p', 'legacy']) {
 
 {
   const c = context(); c.collectFromDocument(c.document,base);
+  const scan = c.siteAlbumDirectImageCandidates;
+  let scans = 0;
+  c.siteAlbumDirectImageCandidates = (...args) => { scans++; return scan(...args); };
   const calls = []; let failedOnce = false, concurrent = 0, peak = 0;
   c.fetch = async url => {
     const page = c.pageNumberFromUrl(url); calls.push(page); concurrent++; peak=Math.max(peak,concurrent);
@@ -179,6 +203,7 @@ for (const kind of ['path', 'query-p', 'legacy']) {
   assert.equal(c.state.images.length,32); assert.equal(peak,1);
   assert.equal(calls.filter(n=>n===9).length,2);
   assert.equal(calls.length,16);
+  assert.equal(scans, 15, "scan each additional page only once");
   console.log('PASS all 16 pages continue without extra scroll, transient failure retries, Cloudflare analytics accepted, serial fetches');
 }
 

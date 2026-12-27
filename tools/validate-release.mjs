@@ -23,7 +23,7 @@ async function text(path) {
   return readFile(resolve(root, path), "utf8");
 }
 
-assert(/^\d+\.\d+\.\d+$/.test(version), `Invalid version: ${version}`);
+assert(/^\d+\.\d+\.\d$/.test(version), `Expected major.minor.patch with a single patch digit, got ${version}`);
 assert(versionManifest.desktop?.version === version, "desktop version must match version.json root version");
 assert(versionManifest.mobile?.version === version, "mobile version must match version.json root version");
 
@@ -82,7 +82,7 @@ assert(lightboxEnhance.includes('window.__flowLensSlideshowOwner = "lightbox-enh
 assert(lightboxEnhance.includes("advanceAfterVideoEnded") && lightboxEnhance.includes("video.ended"), "video-ended slideshow advance is missing");
 const core = await text("src/core/flowlens-core.js");
 const syncIndexesBody = core.match(/function syncTileIndexes\(\) \{([\s\S]*?)\n  \}/)?.[1] || "";
-assert(syncIndexesBody.includes("indexByKey") && !syncIndexesBody.includes("state.images.indexOf"), "tile index synchronization regressed to quadratic scanning");
+assert(syncIndexesBody.includes("state.imageIndexByKey.get(") && !/state\.images\.(?:indexOf|findIndex)\(/.test(syncIndexesBody), "tile index synchronization regressed to quadratic scanning");
 assert(core.includes('data-xiv="queue-list"') && core.includes("jumpToGalleryQueueIndex"), "gallery queue list navigation is missing");
 assert(core.includes("__flowLensHandleLightboxZoomWheel = lightboxWheelZoom"), "lightbox wheel zoom handler is not exposed");
 assert(core.includes("xiv-lightbox-zoom") && core.includes("syncLightboxZoomButton"), "lightbox zoom control is missing");

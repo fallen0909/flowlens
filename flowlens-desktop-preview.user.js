@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens desktop
 // @namespace    local.flowlens.desktop
-// @version      2.0.38
+// @version      2.1.0
 // @description  FlowLens desktop release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,8 +27,8 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.0.38";
-  window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-26", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
+  const VERSION = "2.1.0";
+  window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-27", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
 })();
@@ -1526,7 +1526,7 @@
     videoTransition: null,
     favoriteKeys: new Set(),
     savingFavorite: false,
-    imageKeys: new Set(),
+    imageIndexByKey: new Map(),
     renderedKeys: new Set(),
     pageUrls: new Set(),
     fetchedPages: new Set(),
@@ -3712,7 +3712,12 @@
     if (!url) return false;
     try {
       const parsed = new URL(url, location.href);
-      const haystack = `${parsed.hostname}${parsed.pathname}${parsed.search}`;
+      // A hexadecimal album ID can contain "ad" by chance. Keep the host,
+      // filename and query in the ad checks, excluding only this ID segment.
+      const path = parsed.hostname === "img.xchina.io"
+        ? parsed.pathname.replace(/^(\/(?:video-posters\/)?photos\d*\/)[a-f0-9]{8,}(?=\/)/i, "$1")
+        : parsed.pathname;
+      const haystack = parsed.hostname + path + parsed.search;
       if (AD_HOST_RE.test(parsed.hostname) || AD_PATH_RE.test(haystack)) return true;
       if (isJavbusPage() && /(?:kaiyun|kyty|odds?|worldcup|fifa|casino|bet|sport|sports|promo|cdn.*banner)/i.test(haystack)) return true;
       if (PROMO_LINK_RE.test(haystack)) return true;
@@ -4021,17 +4026,20 @@
 
   function rejectImage(url) {
     const key = keyForUrl(url);
-    const index = state.images.indexOf(url);
-    if (index < 0) return;
+    const index = state.imageIndexByKey.get(key);
+    if (index === undefined || state.images[index] !== url) return;
     if (state.lightbox?.dataset.active === "true") {
       if (index === state.index) return;
       if (index < state.index) state.index -= 1;
     }
-    state.imageKeys.delete(key);
+    state.imageIndexByKey.delete(key);
     state.renderedKeys.delete(key);
     state.images.splice(index, 1);
-    if (index >= 0) {
-      state.renderScanIndex = Math.min(state.renderScanIndex || 0, index);
+    for (let i = index; i < state.images.length; i++) {
+      state.imageIndexByKey.set(keyForUrl(state.images[i]), i);
+    }
+    state.renderScanIndex = Math.min(state.renderScanIndex || 0, index);
+    if (state.renderQueue.length) {
       // Pending cards refer to collection indices. Removing an earlier image
       // must shift those indices before the next animation frame consumes them.
       state.renderQueue = state.renderQueue.filter(item => item.key !== key);
@@ -4149,11 +4157,11 @@
       return false;
     }
     const key = keyForUrl(url);
-    if (state.imageKeys.has(key)) {
+    const index = state.imageIndexByKey.get(key);
+    if (index !== undefined) {
       state.rejectedCount += 1;
-      const index = state.images.findIndex((imageUrl) => keyForUrl(imageUrl) === key);
-      const currentUrl = index >= 0 ? state.images[index] : "";
-      if (currentUrl && mediaQualityScore(url) > mediaQualityScore(currentUrl)) {
+      const currentUrl = state.images[index];
+      if (currentUrl !== url && mediaQualityScore(url) > mediaQualityScore(currentUrl)) {
         state.images[index] = url;
         updateRenderedTileUrl(key, url);
       }
@@ -4161,7 +4169,7 @@
       rememberPosterUrl(url, posterUrl);
       return false;
     }
-    state.imageKeys.add(key);
+    state.imageIndexByKey.set(key, state.images.length);
     state.images.push(url);
     state.collectedCount += 1;
     rememberDetailUrl(url, detailUrl);
@@ -4687,7 +4695,7 @@
           continue;
         }
       }
-      if (state.imageKeys.has(keyForUrl(url))) continue;
+      if (state.imageIndexByKey.has(keyForUrl(url))) continue;
       if (!addImage(url, "", src ? poster : "")) continue;
       if (!src && poster.includes("?name=medium")) {
         state.highResByImage.set(keyForUrl(poster), poster.replace("?name=medium", "?name=large"));
@@ -4760,21 +4768,24 @@
   }
 
   function promoteParkCover(feed, poster, src) {
-    const index = state.images.indexOf(poster);
-    if (index < 0 || state.imageKeys.has(src)) return;
+    const posterKey = keyForUrl(poster);
+    const videoKey = keyForUrl(src);
+    const index = state.imageIndexByKey.get(posterKey);
+    if (index === undefined || state.images[index] !== poster || state.imageIndexByKey.has(videoKey)) return;
     const cover = feed.pending.get(poster);
     if (!cover?.isConnected || cover.querySelector("img")?.src !== poster) return;
     feed.pending.delete(poster);
-    state.imageKeys.delete(poster);
-    state.imageKeys.add(src);
+    state.imageIndexByKey.delete(posterKey);
+    state.imageIndexByKey.set(videoKey, index);
     state.images[index] = src;
     rememberPosterUrl(src, poster);
-    if (state.renderedKeys.delete(poster)) state.renderedKeys.add(src);
-    const queued = state.renderQueue.find(item => item.key === poster);
-    if (queued) Object.assign(queued, { key: src, url: src });
-    const tile = state.grid.querySelector('.xiv-tile[data-url-key="' + CSS.escape(poster) + '"]');
+    if (state.renderedKeys.delete(posterKey)) state.renderedKeys.add(videoKey);
+    const queued = state.renderQueue.find(item => item.key === posterKey);
+    if (queued) Object.assign(queued, { key: videoKey, url: src });
+    const tile = state.grid.querySelector('.xiv-tile[data-url-key="' + CSS.escape(posterKey) + '"]');
     if (tile) {
-      tile.dataset.url = tile.dataset.urlKey = src;
+      tile.dataset.url = src;
+      tile.dataset.urlKey = videoKey;
       applyMediaFilter([tile]);
       scheduleTileMediaReconcile();
       const mark = document.createElement("i");
@@ -4821,7 +4832,7 @@
     if (feed.offset < feed.covers.size) void loadParkPage(feed);
   }
 
-  function collectFromDocument(doc, base) {
+  function collectFromDocument(doc, base, albumPage = null) {
     let added = 0;
     if (samePageUrl(base, activeGalleryQueueUrl())) {
       state.galleryDocument = doc;
@@ -4837,7 +4848,8 @@
       seedX810114FromPage(doc);
       if (state.images.length) return;
     }
-    collectVideoPosters(doc, base);
+    // XChina's player collector already pairs each playlist entry with its cover.
+    if (!isXchinaPhotoUrl(base)) collectVideoPosters(doc, base);
     refreshGalleryQueue(doc, base);
     rememberExpectedImageCount(doc);
     if (isCloudDriveFilesPage(base)) {
@@ -4855,9 +4867,9 @@
     }
     if (isXchinaPhotoUrl(base)) {
       discoverPageLinksFromDocument(doc, base);
-      added += collectXchinaPhotoUrls(doc, base);
+      added += collectXchinaPhotoUrls(doc, base, addImage, albumPage);
       renderImages();
-      applyMediaFilter();
+      if (!albumPage) applyMediaFilter();
       updateStatus(added ? `新增 ${added} 张` : "就绪");
       return;
     }
@@ -4996,7 +5008,7 @@
     state.renderQueue = [];
     state.renderScanIndex = 0;
     state.renderStartedAt = 0;
-    state.imageKeys.clear();
+    state.imageIndexByKey.clear();
     state.renderedKeys.clear();
     state.masonryColumns = [];
     state.pageUrls.clear();
@@ -5114,14 +5126,10 @@
   function siteAlbumDirectImageCandidates(doc, base, previews = null) {
     const albumId = siteAlbumIdFromUrl(base) || siteAlbumIdFromUrl(location.href);
     const candidates = [];
-    const html = doc.documentElement?.innerHTML || "";
-    // Keep entity-encoded playlist JSON out of the raw photo scan: an MP4
-    // and its following WebP poster can otherwise look like one image URL.
-    const photoHtml = html.replace(/\bdata-inline-videos\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
-    const normalizedHtml = unescapeEmbeddedUrl(photoHtml)
-      .replace(/\\\//g, "/")
-      .replace(/\\/g, "");
-
+    // Only #pics belongs to this page. A caption or recommendation outside
+    // it may reference a much later photo from the same album.
+    const pics = doc.querySelector?.("#pics");
+    const scope = pics || doc;
     function remember(url) {
       const direct = siteAlbumImageUrlFromRaw(url, base, previews);
       if (!direct || !isFavoriteImageUrl(direct)) return;
@@ -5129,12 +5137,36 @@
       candidates.push(direct);
     }
 
-    doc.querySelectorAll("img, source, a, meta, link, [style]").forEach((node) => {
-      ["src", "currentSrc", "href", "content", "poster", "data-src", "data-original", "data-url", "data-full", "data-large", "style"].forEach((attr) => {
-        const value = attr === "currentSrc" ? node.currentSrc : node.getAttribute?.(attr);
+    scope.querySelectorAll("img, source, a, meta, link, [style]").forEach((node) => {
+      if (pics) {
+        if (node.closest("[data-ad], [data-ad-slot], [id^='core-zone-'], aside, nav, #xiv-root")) return;
+        const href = node.closest("a[href]")?.getAttribute("href");
+        if (href) {
+          const link = absoluteUrl(href, base);
+          if (!link || ![new URL(base).origin, "https://img.xchina.io"].includes(new URL(link).origin)) return;
+          if (isXchinaPhotoUrl(link) && siteAlbumIdFromUrl(link) !== albumId) return;
+        }
+      }
+      for (const attr of ["src", "href", "content", "data-src", "data-original", "data-url", "data-full", "data-large"]) {
+        const value = node.getAttribute(attr);
         if (value) remember(value);
-      });
+      }
+      if (node.currentSrc) remember(node.currentSrc);
+      for (const attr of ["srcset", "data-srcset"]) {
+        const value = node.getAttribute(attr);
+        if (value) for (const part of value.split(",")) remember(part.trim().split(/\s+/)[0]);
+      }
+      if (node.hasAttribute("style")) backgroundImageUrls(node.getAttribute("style"), base).forEach(remember);
     });
+    if (pics && !xchinaPhotoInfo(base)?.legacy) return [...new Set(candidates)];
+
+    // Keep entity-encoded playlist JSON out of the raw photo scan: an MP4
+    // and its following WebP poster can otherwise look like one image URL.
+    const html = (pics || doc.documentElement)?.innerHTML || "";
+    const photoHtml = html.replace(/\bdata-inline-videos\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+    const normalizedHtml = unescapeEmbeddedUrl(photoHtml)
+      .replace(/\\\//g, "/")
+      .replace(/\\/g, "");
 
     const directRe = /(?:https?:)?\/\/img\.xchina\.io\/photos\d*\/[A-Za-z0-9_-]+\/[^"'()<>\\\s]+\.(?:avif|jpe?g|png|webp)(?:\?[^"'()<>\\\s]*)?/gi;
     const pathRe = /\/photos\d*\/[A-Za-z0-9_-]+\/[^"'()<>\\\s]+\.(?:avif|jpe?g|png|webp)(?:\?[^"'()<>\\\s]*)?/gi;
@@ -5226,11 +5258,11 @@
     return added;
   }
 
-  function collectXchinaPhotoUrls(doc, base, accept = addImage) {
+  function collectXchinaPhotoUrls(doc, base, accept = addImage, albumPage = null) {
     const album = siteAlbumIdFromUrl(base);
     if (!album) return 0;
     const urls = new Set();
-    const previews = new Map();
+    const previews = albumPage?.previews || new Map();
 
     function remember(raw, node = null) {
       const url = siteAlbumImageUrlFromRaw(raw, base, previews);
@@ -5244,8 +5276,10 @@
       urls.add(url);
     }
 
-    for (const url of siteAlbumDirectImageCandidates(doc, base, previews)) remember(url);
-    for (const container of xchinaMainContainers(doc)) {
+    const candidates = albumPage?.urls || siteAlbumDirectImageCandidates(doc, base, previews);
+    for (const url of candidates) remember(url);
+    // Keep legacy unstructured pages on their original fallback path.
+    for (const container of doc.querySelector?.("#pics") ? [] : xchinaMainContainers(doc)) {
       container.querySelectorAll?.("img, source, a, meta, link").forEach((node) => {
         ["src", "currentSrc", "href", "content", "poster", "data-src", "data-original", "data-url", "data-full", "data-large", "srcset", "data-srcset"].forEach((attr) => {
           const value = attr === "currentSrc" ? node.currentSrc : node.getAttribute?.(attr);
@@ -6180,7 +6214,7 @@
     for (const item of timeline) {
       if (isBlockedPromoItem(item)) continue;
       const url = x810114MediaUrl(item);
-      if (!url || !MEDIA_EXT.test(url) || state.imageKeys?.has(url)) continue;
+      if (!url || !MEDIA_EXT.test(url) || state.imageIndexByKey?.has(url)) continue;
       addImage(url, "", isVideoUrl(url) ? x810114PosterUrl(item) : "");
     }
     state.x810114ApiMode = state.images.length > 0;
@@ -6699,9 +6733,15 @@
       const html = doc.documentElement?.innerHTML || "";
       // The analytics beacon also contains "cloudflare" on normal pages.
       if (/正在进行安全验证|cf-browser-verification|<title[^>]*>\s*Just a moment|\b_cf_chl_opt\s*=/i.test(html)) throw new Error("security page");
-      if (isXchinaPhotoUrl(url) && !siteAlbumDirectImageCandidates(doc, url).length) throw new Error("未读取到本套图图片");
+      let albumPage = null;
+      if (isXchinaPhotoUrl(url)) {
+        const previews = new Map();
+        const urls = siteAlbumDirectImageCandidates(doc, url, previews);
+        if (!urls.length) throw new Error("未读取到本套图图片");
+        albumPage = { urls, previews };
+      }
       doc.documentElement.dataset.xivBase = url;
-      return doc;
+      return { doc, albumPage };
     }
 
     async function fetchPageDoc(url) {
@@ -6762,9 +6802,9 @@
           if (!url) break;
           updateStatus(`加载分页 ${loaded + 1}/${state.pageUrls.size}`);
           try {
-            const doc = await fetchPageDoc(url);
+            const { doc, albumPage } = await fetchPageDoc(url);
             if (!isCurrent()) return;
-            collectFromDocument(doc, url);
+            collectFromDocument(doc, url, albumPage);
             state.fetchedPages.add(url);
             state.failedPages.delete(url);
             state.galleryFailureCount = state.failedPages.size;
@@ -7357,7 +7397,6 @@
       scheduleRenderQueue();
     } else {
       state.renderStartedAt = 0;
-      syncTileIndexes();
       scheduleRestoreViewerPosition();
       if (state.parkFeed && !state.parkFeed.done) scheduleTileMediaReconcile(0);
       window.dispatchEvent(new CustomEvent("flowlens:gallery-items-rendered"));
@@ -7658,9 +7697,8 @@
   }
 
   function syncTileIndexes() {
-    const indexByKey = new Map(state.images.map((url, index) => [keyForUrl(url), index]));
-    allTiles().forEach((tile) => {
-      const i = indexByKey.get(tile.dataset.urlKey || keyForUrl(tile.dataset.url || ""));
+    state.grid?.querySelectorAll(".xiv-tile").forEach((tile) => {
+      const i = state.imageIndexByKey.get(tile.dataset.urlKey || keyForUrl(tile.dataset.url || ""));
       if (!Number.isInteger(i) || i < 0) return;
       if (tile.dataset.index !== String(i)) tile.dataset.index = String(i);
       const label = tile.querySelector("span");
@@ -8024,7 +8062,7 @@
     const timedOut = Date.now() - state.restoreStartedAt > 12000;
     if (!timedOut) {
       if (state.parkFeed && saved.index >= state.images.length) void loadParkPage(state.parkFeed);
-      if (isPhotoGalleryPage() && !state.fetching && (saved.index >= state.images.length || (key && !state.imageKeys.has(key)))) {
+      if (isPhotoGalleryPage() && !state.fetching && (saved.index >= state.images.length || (key && !state.imageIndexByKey.has(key)))) {
         fetchRemainingPages(galleryFetchLimit(), true);
       }
       scheduleRestoreViewerPosition();
@@ -8041,7 +8079,7 @@
   function restoreLightboxFromPosition(saved) {
     if (!saved?.lightboxOpen || state.lightbox?.dataset.active === "true" || !state.images.length) return;
     const key = saved.lightboxUrl ? keyForUrl(saved.lightboxUrl) : "";
-    let index = key ? state.images.findIndex((url) => keyForUrl(url) === key) : -1;
+    let index = key ? (state.imageIndexByKey.get(key) ?? -1) : -1;
     if (key && index < 0) return;
     if (index < 0) index = saved.lightboxIndex ?? saved.index ?? 0;
     if (index < 0 || !state.images[index]) return;
@@ -14601,5 +14639,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.0.38";
+  window.__FLOWLENS_VERSION__ = "2.1.0";
 })();
