@@ -119,6 +119,36 @@ function context() {
   console.log("PASS album player before #pics, posters, signed pagination, lazy sources, unrelated video rejection");
 }
 
+{
+  const c = context();
+  const media = "https://img.xchina.io/photos2/6a180f8c1ac36/";
+  const clips = Array.from({length: 8}, (_, i) => {
+    const name = String(i + 1).padStart(4, "0");
+    return {src: media + name + ".mp4", poster: media.replace("/photos2/", "/video-posters/photos2/") + name + ".webp"};
+  });
+  const playlist = [...clips, null, {src: "javascript:void(0)"}, {src: media + "0001.jpg?file=a.mp4"},
+    {src: clips[0].src + "?duplicate"}, {src: media.replace("1ac36", "fffff") + "0009.mp4"}];
+  const markup = list => '<div data-inline-videos="' + JSON.stringify(list).replaceAll('"', '&quot;') + '">'
+    + '<button>Next</button><div><video src="' + clips[5].src + '" poster="' + clips[5].poster + '"></video></div></div>';
+  const page = (n, list) => docFor(htmlFor(n).replace("32P", "32P + 8V").replace('<section id="pics">', markup(list) + '<section id="pics">'));
+  const doc = page(1, playlist);
+  const found = [];
+  assert.equal(c.collectXchinaPhotoUrls(doc, base, (src, detail, poster) => { found.push({src, poster}); return true; }), 10);
+  assert.deepEqual(found.slice(0, 8), clips, "active clip 6 must not be placed first or repeated");
+  assert.equal(c.state.images.length, 0);
+  c.collectFromDocument(doc, base);
+  c.collectFromDocument(page(2, clips.map(item => ({...item, src: item.src + "?new"}))), base + "/2");
+  assert.equal(c.state.images.length, 12);
+  assert.equal(c.state.expectedImages, 40);
+  assert.deepEqual(c.state.images.slice(0, 8), clips.map(item => item.src));
+  assert.equal(c.state.albumPreviews.size, 4);
+  const fallback = docFor(markup(clips).replace("data-inline-videos=", 'data-inline-videos="{" unused='));
+  const urls = [];
+  c.collectXchinaPhotoUrls(fallback, base, url => urls.push(url));
+  assert.deepEqual(urls, [clips[5].src]);
+  console.log("PASS ordered eight-clip album, paired covers, duplicate pages and malformed playlist fallback");
+}
+
 for (const kind of ['path', 'query-p', 'legacy']) {
   const c = context();
   const start = kind === 'legacy' ? 'https://xchina.co/photo/id-6a180f8c1ac36.html' : base;

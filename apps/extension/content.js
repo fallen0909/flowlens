@@ -3717,7 +3717,10 @@
     const albumId = siteAlbumIdFromUrl(base) || siteAlbumIdFromUrl(location.href);
     const candidates = [];
     const html = doc.documentElement?.innerHTML || "";
-    const normalizedHtml = unescapeEmbeddedUrl(html)
+    // Keep entity-encoded playlist JSON out of the raw photo scan: an MP4
+    // and its following WebP poster can otherwise look like one image URL.
+    const photoHtml = html.replace(/\bdata-inline-videos\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+    const normalizedHtml = unescapeEmbeddedUrl(photoHtml)
       .replace(/\\\//g, "/")
       .replace(/\\/g, "");
 
@@ -3777,30 +3780,49 @@
     return nodes.length ? nodes : [doc.body || doc.documentElement];
   }
 
-  // The album player precedes #pics. Only accept actual video sources in
-  // this album's media directory, never a poster, promotion or related card.
+  // The switcher precedes #pics. Its ordered list and the visible player
+  // share a clip, even when the viewer opens midway through the playlist.
   function collectXchinaVideos(doc, base, album, accept) {
+    const players = doc.querySelectorAll("[data-inline-videos], video");
+    if (!players.length) return 0;
     let added = 0;
     const seen = new Set();
-    for (const video of doc.querySelectorAll("video")) {
-      if (video.closest("#xiv-root, aside, footer, nav, #comments, [data-ad], [data-ad-slot], [id^='core-zone-'], a[href]")) continue;
-      const sources = [video.currentSrc];
-      for (const node of [video, ...video.querySelectorAll("source")]) {
-        for (const attr of ["src", "data-src", "data-url"]) sources.push(node.getAttribute(attr));
+    // Pagination may return the same path with a different query signature.
+    if (accept === addImage) {
+      for (const item of state.images) {
+        if (isVideoUrl(item)) seen.add(new URL(item, base).pathname);
       }
-      for (const raw of sources) {
-        const url = absoluteUrl(raw, /^\/photos\d*\//i.test(raw) ? "https://img.xchina.io" : base);
-        if (!/^https?:\/\/img\.xchina\.io\/photos\d*\/[^/]+\/[^/?#]+(?:[?#]|$)/i.test(url)
-          || !isVideoUrl(new URL(url).pathname) || siteAlbumIdFromUrl(url) !== album || isAdMediaUrl(url)) continue;
-        // Each page can repeat the player with a refreshed query signature.
-        const path = new URL(url).pathname;
-        if (seen.has(path) || (accept === addImage && state.images.some(item =>
-          isVideoUrl(item) && new URL(item).pathname === path))) break;
-        seen.add(path);
-        const poster = absoluteUrl(video.getAttribute("poster") || video.getAttribute("data-poster"), base);
-        const cover = /^https?:\/\/img\.xchina\.io\//i.test(poster) && siteAlbumIdFromUrl(poster) === album ? poster : "";
-        if (accept(url, "", cover)) added += 1;
-        break;
+    }
+
+    function remember(raw, poster) {
+      if (typeof raw !== "string" || !raw) return false;
+      const url = absoluteUrl(raw, /^\/photos\d*\//i.test(raw) ? "https://img.xchina.io" : base);
+      if (!/^https?:\/\/img\.xchina\.io\/photos\d*\/[^/]+\/[^/?#]+(?:[?#]|$)/i.test(url)) return false;
+      const path = new URL(url).pathname;
+      if (!isVideoUrl(path) || siteAlbumIdFromUrl(url) !== album || isAdMediaUrl(url)) return false;
+      if (seen.has(path)) return true;
+      seen.add(path);
+      const cover = typeof poster === "string" ? absoluteUrl(poster, base) : "";
+      const validCover = /^https?:\/\/img\.xchina\.io\//i.test(cover) && siteAlbumIdFromUrl(cover) === album;
+      if (accept(url, "", validCover ? cover : "")) added += 1;
+      return true;
+    }
+
+    for (const node of players) {
+      if (node.closest("#xiv-root, aside, footer, nav, #comments, [data-ad], [data-ad-slot], [id^='core-zone-'], a[href]")) continue;
+      const list = node.getAttribute("data-inline-videos");
+      if (list) {
+        let entries;
+        try { entries = JSON.parse(list); } catch { entries = null; }
+        if (Array.isArray(entries)) {
+          for (const entry of entries) remember(entry?.src, entry?.poster);
+        }
+      }
+      if (node.tagName !== "VIDEO") continue;
+      const poster = node.getAttribute("poster") || node.getAttribute("data-poster");
+      if (remember(node.currentSrc, poster)) continue;
+      for (const source of [node, ...node.querySelectorAll("source")]) {
+        if (["src", "data-src", "data-url"].some(attr => remember(source.getAttribute(attr), poster))) break;
       }
     }
     return added;
