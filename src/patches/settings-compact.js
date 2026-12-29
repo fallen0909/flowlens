@@ -69,6 +69,16 @@
       font-size: 12px !important;
       font-weight: 900 !important;
     }
+    #xiv-root [data-panel="settings"] > .xiv-download-zip {
+      display:flex; align-items:center; gap:10px; width:100%; min-height:46px; margin:10px 0;
+      padding:8px 14px; border:1px solid var(--fl-line); border-radius:14px;
+      background:var(--fl-surface); color:var(--fl-ink); font:inherit; cursor:pointer;
+    }
+    #xiv-root .xiv-download-zip svg { width:19px; height:19px; color:var(--fl-accent); }
+    #xiv-root .xiv-download-zip span { font-size:14px; font-weight:700; }
+    #xiv-root .xiv-download-zip kbd { margin-left:auto; color:var(--fl-muted); padding:2px 7px; border:1px solid var(--fl-line); border-radius:6px; }
+    #xiv-root [data-panel="settings"] > .xiv-download-zip:hover { background:var(--fl-soft); }
+    @media (pointer:coarse) { #xiv-root .xiv-download-zip kbd { display:none; } }
     #xiv-root .xiv-settings-group {
       margin: 0 0 10px !important;
       overflow: clip !important;
@@ -301,7 +311,7 @@
         <span><kbd>1/2/3</kbd>全部/图/视频</span><span><kbd>V</kbd>循环筛选</span>
         <span><kbd>A</kbd>自动滚动</span><span><kbd>P</kbd>大图自动切换</span>
         <span><kbd>←/→</kbd>上一组/下一组</span>
-        <span><kbd>S</kbd>选择模式</span><span><kbd>Shift+D</kbd>下载已选</span>
+        <span><kbd>S</kbd>选择模式</span><span><kbd>D</kbd>下载本组 ZIP</span><span><kbd>Shift+D</kbd>下载已选</span>
       </div>`;
     return node;
   }

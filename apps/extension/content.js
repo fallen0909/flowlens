@@ -217,6 +217,7 @@
     collectionBase: "",
     x810114ApiMode: false,
     xDirectory: null,
+    xProfiles: null,
     xBrowseQueue: null,
     xCurrentCard: null,
     cosluna: null,
@@ -632,6 +633,8 @@
     .xiv-directory .xd-card[data-current=true] { background:var(--xd-tint); border-radius:12px; margin-top:6px; border:0; }
     .xiv-directory .xd-person { display:flex; align-items:center; text-align:left; gap:11px; width:100%; padding:6px 0; }
     .xiv-directory .xd-person:hover, .xiv-directory .xd-current { color:var(--xd-blue); }
+    .xiv-directory .xd-person[aria-busy=true] { color:var(--xd-blue); cursor:progress; }
+    .xiv-directory .xd-person[aria-busy=true] .xd-avatar { outline:2px solid var(--xd-blue); outline-offset:2px; }
     .xiv-directory .xd-avatar { flex:none; width:46px; height:46px; border-radius:50%; background:var(--xd-tint); color:var(--xd-blue);
       font:bold 18px/46px system-ui; text-align:center; overflow:hidden; position:relative; }
     .xiv-directory .xd-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -1447,9 +1450,14 @@
 
   function x810114QueueTarget(delta) {
     if (!isGenericX810114Page()) return "";
+    const activeUrl = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
+    if (state.xBrowseQueue?.length > 1) {
+      const list = state.xBrowseQueue;
+      const at = list.findIndex(url => url.toLowerCase() === activeUrl.toLowerCase());
+      if (at >= 0) return list[(at + (delta > 0 ? 1 : -1) + list.length) % list.length];
+    }
     const sidebar = state.x810114ActiveSidebarQueue?.length
       ? state.x810114ActiveSidebarQueue : collectX810114SidebarProfileQueue(document);
-    const activeUrl = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
     const queues = [state.xBrowseQueue, sidebar, state.galleryQueue, readStoredGalleryQueue()]
       .map(list => [...new Set((list || []).map(normalizedPageUrl).filter(isQueueCandidateUrl))]);
     const queue = queues.find(list => galleryQueueIndexForUrl(list, activeUrl) >= 0) || queues.find(list => list.length > 1) || [];
@@ -1700,7 +1708,7 @@
       const id = key(card.username);
       const old = cards.get(id) || {};
       const next = { ...old };
-      for (const field of ["username", "nick", "avatar", "photo_count", "video_count", "total_urls", "tags"]) {
+      for (const field of ["username", "nick", "avatar", "photo_count", "video_count", "total_urls", "tags", "last_modify"]) {
         if (card[field] != null && card[field] !== "" && (overwrite || old[field] == null)) next[field] = card[field];
       }
       cards.set(id, next);
@@ -1881,6 +1889,26 @@
     });
     reset.onclick = () => { search.value = ""; change(true); };
     find("close").onclick = () => { panel.dataset.open = "false"; };
+    let selecting = 0, intentTimer = 0;
+    function preparePerson(event) {
+      const person = event.target.closest(".xd-person");
+      const id = person?.dataset.person;
+      if (!id || !cards.has(id) || id === current() || selecting || person.contains(event.relatedTarget)) return;
+      if (event.type === "pointerover" && event.pointerType !== "mouse") return;
+      clearTimeout(intentTimer);
+      const start = () => {
+        if (person.isConnected && panel.dataset.open === "true") state.xProfiles?.prepare(urlFor(id), 0, person);
+      };
+      if (event.type === "pointerdown") start();
+      else intentTimer = setTimeout(start, 160);
+    }
+    list.addEventListener("pointerover", preparePerson);
+    list.addEventListener("pointerdown", preparePerson);
+    list.addEventListener("focusin", preparePerson);
+    for (const type of ["pointerout", "focusout"]) list.addEventListener(type, event => {
+      const person = event.target.closest(".xd-person");
+      if (person && !person.contains(event.relatedTarget)) clearTimeout(intentTimer);
+    });
     list.addEventListener("click", async event => {
       const button = event.target.closest("button");
       if (!button) return;
@@ -1897,12 +1925,18 @@
       const id = button.dataset.person;
       if (!cards.has(id)) return;
       const queue = matches.map(urlFor);
+      const index = matches.indexOf(id);
       const changed = id !== current() || state.pendingGalleryUrl;
       if (changed) {
+        const selection = ++selecting;
         status.textContent = "正在切换到 @" + cards.get(id).username + "…";
+        button.setAttribute("aria-busy", "true");
         const operation = switchGalleryTarget(urlFor(id), status.textContent);
         const generation = state.gallerySwitchGeneration;
         const ok = await operation;
+        button.removeAttribute("aria-busy");
+        if (selecting !== selection) return;
+        selecting = 0;
         if (!state.active || generation !== state.gallerySwitchGeneration) return;
         if (!ok) {
           status.textContent = "无法加载 @" + cards.get(id).username + "，已保留当前内容，可重试";
@@ -1912,34 +1946,102 @@
       panel.dataset.open = "false";
       state.xBrowseQueue = queue.length > 1 ? queue : null;
       state.galleryQueueCursorUrl = "";
-      refreshGalleryQueue();
+      if (state.xBrowseQueue) {
+        state.galleryQueue = queue;
+        state.galleryQueueIndex = index;
+        state.xProfiles?.queueChanged();
+      } else refreshGalleryQueue();
     });
 
-    // The list is cursor-based. Sum only complete, unique rows, independently
-    // of the viewer's filters. Keep no timelines or avatars in the accumulator.
-    let scan, running;
+    // One atomic checkpoint per successful page. Only an unfinished scan
+    // needs usernames for deduplication. Keep the last complete snapshot
+    // separately so an interrupted refresh cannot destroy it.
+    const statsKey = "flowlens:x-directory:v1:";
+    let scan, running, saveFailed = false;
+    function readStats(done) {
+      try {
+        const data = JSON.parse(localStorage.getItem(statsKey + (done ? "result" : "progress")));
+        if (!data || data.done !== done || !Number.isSafeInteger(data.count) || data.count <= 0 ||
+          !Number.isFinite(data.savedAt) || !["photos","videos","total"].every(field =>
+            Number.isSafeInteger(data[field]) && data[field] >= 0 && Number.isSafeInteger(data.missing?.[field]) &&
+            data.missing[field] >= 0 && data.missing[field] <= data.count)) return null;
+        if (!done) {
+          if (!/^[A-Za-z0-9_]{1,64}$/.test(data.after) || !Array.isArray(data.names) ||
+            data.names.some(n => typeof n !== "string" || !/^[a-z0-9_]{1,64}$/.test(n))) return null;
+          data.names = new Set(data.names);
+          if (data.names.size !== data.count || !data.names.has(key(data.after))) return null;
+        }
+        return data;
+      } catch { return null; }
+    }
+    function saveStats() {
+      scan.count = scan.names.size;
+      scan.savedAt = Date.now();
+      try {
+        const snapshot = { ...scan, names: scan.done ? undefined : [...scan.names], after: scan.done ? "" : scan.after };
+        localStorage.setItem(statsKey + (scan.done ? "result" : "progress"), JSON.stringify(snapshot));
+        if (scan.done) localStorage.removeItem(statsKey + "progress");
+        saveFailed = false;
+      } catch { saveFailed = true; }
+      if (scan.done) scan.names = null;
+    }
     function showTotal(label) {
       const n = value => value.toLocaleString("zh-CN");
-      const parts = [label + " " + n(scan.names.size) + " 位博主"];
+      const parts = [label + " " + n(scan.count) + " 位博主"];
       for (const [field, unit] of [["total","条媒体"],["photos","张图片"],["videos","个视频"]]) {
         if (scan.missing[field]) parts.push(unit.slice(1) + "缺 " + n(scan.missing[field]) + " 人数据");
         else parts.push(n(scan[field]) + " " + unit);
       }
+      if (scan.savedAt && (scan.done || !running)) parts.push(new Date(scan.savedAt).toLocaleString("zh-CN", { hour12: false }));
+      if (saveFailed) parts.push("本地保存失败，仅本页可用");
       totals.hidden = false;
       totals.textContent = parts.join(" · ");
+      if (!running && !scan.done && scan.count) {
+        const restart = element("button", "link", "从头统计");
+        restart.onclick = () => {
+          if (!window.confirm("放弃本次统计进度，从第一页重新统计？")) return;
+          try { localStorage.removeItem(statsKey + "progress"); } catch {}
+          scan = null;
+          void runStats();
+        };
+        totals.append(restart);
+      }
+    }
+    const result = readStats(true);
+    const progress = readStats(false);
+    scan = progress && (!result || progress.savedAt > result.savedAt) ? progress : result;
+    if (scan) {
+      showTotal(scan.done ? "公开列表合计" : "上次已统计");
+      stats.textContent = scan.done ? "重新统计" : "继续统计";
+    }
+    async function statsPage(signal) {
+      const path = "users?limit=100" + (scan.after ? "&after=" + encodeURIComponent(scan.after) : "");
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await fetchXDirectoryPage(path, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (attempt >= 2 || /^HTTP 4/.test(error.message)) throw error;
+          showTotal("网络波动，正在重试 · 已统计");
+          await waitWithSignal(new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1))), signal);
+        }
+      }
     }
     async function runStats() {
       if (running) { running.abort(); return; }
-      if (!scan || scan.done) scan = { names: new Set(), after: "", photos: 0, videos: 0, total: 0,
+      if (!scan || scan.done) scan = { names: new Set(), count: 0, after: "", photos: 0, videos: 0, total: 0,
         missing: { photos: 0, videos: 0, total: 0 } };
       const request = running = new AbortController();
       stats.textContent = "暂停统计";
       showTotal("统计中");
       try {
         while (!scan.done) {
-          const page = await fetchXDirectoryPage("users?limit=100" + (scan.after ? "&after=" + encodeURIComponent(scan.after) : ""), request.signal);
+          const page = await statsPage(request.signal);
           request.signal.throwIfAborted();
           const before = scan.names.size;
+          const cursor = page.rows.at(-1)?.username;
+          if (!page.done && (!cursor || key(cursor) === key(scan.after))) throw new Error("分页停滞");
+          if (!cursor && !before) throw new Error("空列表");
           for (const card of page.rows) {
             const id = key(card.username);
             if (scan.names.has(id)) continue;
@@ -1949,15 +2051,17 @@
               else scan[field] += value;
             }
           }
-          if (!page.done && (scan.names.size === before || key(page.rows.at(-1)?.username) === key(scan.after))) {
+          if (!page.done && scan.names.size === before) {
             throw new Error("分页停滞");
           }
           scan.done = page.done;
-          scan.after = page.rows.at(-1)?.username || scan.after;
+          scan.after = cursor || scan.after;
+          saveStats();
           showTotal(scan.done ? "公开列表合计" : "统计中");
           if (!scan.done) await waitWithSignal(new Promise(resolve => setTimeout(resolve, 800)), request.signal);
         }
       } catch {
+        running = null;
         showTotal(request.signal.aborted ? "已暂停，已统计" : "读取中断，已统计");
       } finally {
         running = null;
@@ -1978,13 +2082,14 @@
         list.scrollTop = 0;
       },
       sync() {
-        if (panel.dataset.open !== "true" || (active === current() && lastCard === state.xCurrentCard)) return;
+        if (selecting || panel.dataset.open !== "true" || (active === current() && lastCard === state.xCurrentCard)) return;
         active = current();
         lastCard = state.xCurrentCard;
         remember(lastCard);
         render();
       },
-      stop() { cancelQuery(); running?.abort(); }
+      stamp(id) { return cards.get(id)?.last_modify; },
+      stop() { clearTimeout(intentTimer); cancelQuery(); running?.abort(); }
     };
   }
 
@@ -2062,8 +2167,10 @@
       state.galleryQueuePanel.dataset.open = "false";
       return;
     }
-    refreshGalleryQueue();
-    rebuildGalleryQueueFromVisiblePage();
+    if (!isGenericX810114Page()) {
+      refreshGalleryQueue();
+      rebuildGalleryQueueFromVisiblePage();
+    } else if (!state.x810114ActiveSidebarQueue?.length) refreshGalleryQueue();
     if (state.parkAuthors && state.galleryQueue.length < 2) void loadParkAuthors(state.parkAuthors);
     closePanels("queue");
     state.galleryQueuePanel.dataset.open = "true";
@@ -2213,7 +2320,7 @@
     const genericTarget = GENERIC_X810114_RE.test(targetUrl);
     let targetDoc = null;
     let queueDoc = null;
-    const profileRequest = genericTarget ? fetchX810114ProfileData(targetUrl, signal).catch(error => {
+    const profileRequest = genericTarget ? (state.xProfiles?.read || fetchX810114ProfileData)(targetUrl, signal).catch(error => {
       if (isCurrent()) state.galleryNavigationError = error?.message || String(error);
       return null;
     }) : null;
@@ -2252,7 +2359,7 @@
     state.root.dataset.active = "true";
     state.root.dataset.theme = state.theme;
     document.documentElement.classList.add("xiv-active");
-    state.suppressLightboxUntil = Date.now() + 600;
+    state.suppressLightboxUntil = Date.now() + (genericTarget ? 120 : 600);
     state.fetchedPages.add(targetUrl);
     state.pageUrls.add(targetUrl);
     state.galleryQueueCurrentTitle = targetDoc ? pageTitleFromDocument(targetDoc, targetUrl)
@@ -2278,7 +2385,10 @@
       state.galleryDocument = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
       state.galleryDocumentUrl = targetUrl;
     }
-    refreshGalleryQueue(state.galleryDocument, targetUrl);
+    if (genericTarget && state.xProfiles && state.galleryQueue.length > 1) {
+      state.galleryQueueIndex = galleryQueueIndexForUrl(state.galleryQueue, targetUrl);
+      state.xProfiles.queueChanged();
+    } else refreshGalleryQueue(state.galleryDocument, targetUrl);
     renderImages();
     applyMediaFilter();
     updateCounter();
@@ -3036,6 +3146,7 @@
   }
 
   function pornpicsKey(url) {
+    if (!/pornpics\.com/i.test(url)) return "";
     try {
       const parsed = new URL(url, location.href);
       if (!/(^|\.)pornpics\.com$/i.test(parsed.hostname)) return "";
@@ -3197,7 +3308,8 @@
 
   function addImage(url, detailUrl = "", posterUrl = "") {
     url = normalizeMediaUrl(url);
-    if (!url || isBlockedZttaotuImage(url, null, state.collectionBase) || isKnownXchinaPromoImage(url, null, state.collectionBase)) {
+    const profile = state.xProfiles && state.collectionBase?.startsWith("https://x.810114.xyz/");
+    if (!url || (!profile && (isBlockedZttaotuImage(url, null, state.collectionBase) || isKnownXchinaPromoImage(url, null, state.collectionBase)))) {
       state.rejectedCount += 1;
       return false;
     }
@@ -4566,14 +4678,8 @@
     else if (index >= eagerLimit) img.dataset.xivDeferredImage = "true";
     img.decoding = "async";
     applyInitialAspectRatio(img, url);
-    // Standard Twitter renditions share an ID. Leave signed and unfamiliar
-    // queries intact and keep the original URL as the collection identity.
-    if (/^https:\/\/video-cf\.twimg\.com\/media\//.test(url) && /[?&]name=(?:orig|large)(?:&|$)/.test(url)) {
-      const params = new URL(url).searchParams;
-      if ([...params.keys()].every(k => k === "name" || k === "format")) {
-        state.albumPreviews.set(url, url.replace(/([?&]name=)(?:orig|large)(?=&|$)/, "$1medium"));
-      }
-    }
+    const rendition = xGridPreview(url);
+    if (rendition !== url) state.albumPreviews.set(url, rendition);
     const preview = state.albumPreviews.get(url);
     setImageSourceWithFallback(img, preview || url, preview ? url : "");
     img.addEventListener("load", () => {
@@ -5155,17 +5261,146 @@
     return video;
   }
 
-  async function fetchX810114ProfileData(url, signal, onPartial = null) {
+  // Use the same rendition for warm-up and the grid. Never rewrite signed
+  // or unfamiliar links. Downloads and the lightbox still use the original.
+  function xGridPreview(url) {
+    if (!/^https:\/\/video-cf\.twimg\.com\/media\//.test(url) || !/[?&]name=(?:orig|large)(?:&|$)/.test(url)) return url;
+    const params = new URL(url).searchParams;
+    if (![...params.keys()].every(k => k === "name" || k === "format")) return url;
+    const width = (state.stage?.clientWidth || window.innerWidth) / Math.max(1, state.columns || 3);
+    const size = state.xProfiles && width * (window.devicePixelRatio || 1) <= 600 ? "small" : "medium";
+    return url.replace(/([?&]name=)(?:orig|large)(?=&|$)/, "$1" + size);
+  }
+
+  function createXProfileLoader() {
+    const cache = new Map();
+    let warm = null, timer = 0, previewKey = "", previews = [];
+    const idFor = url => x810114ProfileName(url).toLowerCase();
+    function cached(id) {
+      const entry = cache.get(id);
+      if (!entry) return null;
+      cache.delete(id);
+      if (Date.now() - entry.time > 300000) return null;
+      cache.set(id, entry);
+      return entry.data;
+    }
+    function remember(id, data) {
+      const count = data?.timeline?.length;
+      if (!count || count > 12000 || Number(data.total_urls) > count) return;
+      cache.set(id, { data, time: Date.now() });
+      let items = 0;
+      for (const entry of cache.values()) items += entry.data.timeline.length;
+      while (cache.size > 6 || items > 12000) {
+        const oldest = cache.keys().next().value;
+        items -= cache.get(oldest).data.timeline.length;
+        cache.delete(oldest);
+      }
+    }
+    function clearPreviews() {
+      for (const img of previews) if (!img.complete) img.removeAttribute("src");
+      previews = [];
+      previewKey = "";
+    }
+    function prime(id, data, priority) {
+      if (!id || !data?.timeline?.length || typeof Image !== "function") return;
+      if (previewKey === id + state.mediaFilter) {
+        if (priority === "high") previews.forEach(img => { img.fetchPriority = priority; });
+        return;
+      }
+      clearPreviews();
+      previewKey = id + state.mediaFilter;
+      const limit = Math.min(5, state.columns || 3);
+      for (const item of data.timeline.slice(0, 36)) {
+        const url = x810114MediaUrl(item);
+        if (!url || !MEDIA_EXT.test(url) || !mediaMatchesFilter(url) || isBlockedPromoItem(item)) continue;
+        const src = isVideoUrl(url) ? x810114PosterUrl(item) : xGridPreview(url);
+        if (!src || !/^https:\/\/video-cf\.twimg\.com\//.test(src)) continue;
+        const img = new Image();
+        img.referrerPolicy = "no-referrer";
+        img.fetchPriority = priority;
+        img.src = src;
+        previews.push(img);
+        if (previews.length >= limit) break;
+      }
+    }
+    function stopWarm() {
+      clearTimeout(timer);
+      warm?.controller.abort();
+      warm = null;
+    }
+    function prepare(url, delay, person = null) {
+      const connection = globalThis.navigator?.connection;
+      if (connection?.saveData || /^(?:slow-)?2g$/.test(connection?.effectiveType || "")) return;
+      const id = idFor(url);
+      if (!id || id === idFor(activeGalleryQueueUrl())) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!state.active || state.pendingGalleryUrl || document.hidden) return;
+        if (person && (state.galleryQueuePanel.dataset.open !== "true" || !person.isConnected)) return;
+        const hit = cached(id);
+        if (hit) {
+          if (person) prime(id, hit, "low");
+          return;
+        }
+        if (warm?.id === id) { if (person) warm.prime = true; return; }
+        stopWarm();
+        const job = warm = { id, controller: new AbortController(), prime: !!person };
+        job.promise = fetchX810114ProfileData(url, job.controller.signal, null, state.xDirectory?.stamp(id)).then(data => {
+          if (job.controller.signal.aborted) return null;
+          remember(id, data);
+          if (job === warm && job.prime) prime(id, data, "low");
+          return data;
+        }).catch(() => null).finally(() => { if (warm === job) warm = null; });
+      }, delay);
+    }
+    async function read(url, signal, onPartial) {
+      const id = idFor(url);
+      signal.throwIfAborted();
+      clearTimeout(timer);
+      let data = cached(id);
+      if (warm?.id === id && !data) {
+        // Transfer the pending request to this navigation. A later switch
+        // cancels it through the normal gallery AbortController.
+        const job = warm;
+        warm = null;
+        const abort = () => job.controller.abort();
+        signal.addEventListener("abort", abort, { once: true });
+        try { data = await job.promise; } finally { signal.removeEventListener("abort", abort); }
+        signal.throwIfAborted();
+      } else stopWarm();
+      if (!data) {
+        data = await fetchX810114ProfileData(url, signal, partial => {
+          prime(id, partial, "high");
+          onPartial?.(partial);
+        }, state.xDirectory?.stamp(id));
+        signal.throwIfAborted();
+        remember(id, data);
+      }
+      prime(id, data, "high");
+      return data;
+    }
+    function queueChanged() {
+      syncGalleryQueueButtons();
+      const queue = state.xBrowseQueue || state.galleryQueue;
+      const index = state.galleryQueueIndex;
+      if (queue.length > 1 && index >= 0) prepare(queue[(index + 1) % queue.length], 1500);
+    }
+    return { read, prepare, queueChanged, stop() { stopWarm(); clearPreviews(); cache.clear(); } };
+  }
+
+  async function fetchX810114ProfileData(url, signal, onPartial = null, modified = "") {
     const name = x810114ProfileName(url);
     if (!name) return null;
-    let stamp = new Date().toISOString().slice(0, 10);
+    // Match the host's timeline cache key, including its last modification stamp.
+    const version = typeof modified === "string" ? modified.trim() : "";
+    let stamp = version || new Date().toISOString().slice(0, 10);
     // The site's timeline is capped at 150 entries in storage. A partial
     // snapshot can paint the grid immediately, but must not truncate navigation.
     let entry;
     try {
       entry = JSON.parse(localStorage.getItem("tp_v2_timelines_cache_v1") || "{}")[name.toLowerCase()];
     } catch { /* Storage is optional in private browsing. */ }
-    if (entry) {
+    if (entry && !(version && entry.lastModify && version !== entry.lastModify)) {
       const cached = entry?.data;
       const age = Date.now() - Number(entry?.savedAt);
       if (age >= 0 && age < 1800000 && String(cached?.username || "").toLowerCase() === name.toLowerCase()
@@ -5177,7 +5412,7 @@
         onPartial?.(cached);
       }
     }
-    stamp = encodeURIComponent(stamp);
+    stamp = encodeURIComponent(stamp).replace(/%20/g, "+");
     const base = "https://x.moonchan.xyz/api/twitter";
     const urls = [`${base}/v2/users/${encodeURIComponent(name)}/timeline?t=${stamp}`,
       `${base}/${encodeURIComponent(name)}.json.gz?t=${stamp}`];
@@ -5241,7 +5476,7 @@
     const profileUrl = location.href;
     const current = () => !signal.aborted && generation === state.collectionGeneration && location.href === profileUrl;
     try {
-      data = await fetchX810114ProfileData(profileUrl, signal, partial => {
+      data = await (state.xProfiles?.read || fetchX810114ProfileData)(profileUrl, signal, partial => {
         if (current()) applyX810114ProfileData(partial);
       });
     }
@@ -5250,7 +5485,9 @@
       throw error;
     }
     if (!data || !current()) return false;
-    return applyX810114ProfileData(data);
+    const loaded = applyX810114ProfileData(data);
+    if (loaded) state.xProfiles?.queueChanged();
+    return loaded;
   }
 
   function applyX810114ProfileData(data) {
@@ -6187,7 +6424,6 @@
           <button class="xiv-btn" type="button" data-xiv="more" title="增加列数">${icons.gridMinus}<span>增加列数</span></button>
           <button class="xiv-btn" type="button" data-xiv="theme" title="切换主题">${icons.theme}<span>主题</span></button>
           <button class="xiv-btn" type="button" data-xiv="full" title="全屏">${icons.fullscreen}<span>全屏</span></button>
-          <button class="xiv-btn" type="button" data-xiv="download" title="下载 ZIP">${icons.download}<span>下载</span></button>
           <button class="xiv-btn" type="button" data-xiv="favzip" title="下载收藏 ZIP">${icons.heart}<span>收藏</span></button>
           <button class="xiv-btn" type="button" data-xiv="links" title="导出链接">${icons.link}<span>链接</span></button>
           <button class="xiv-btn" type="button" data-xiv="auto" title="自动滚动">${icons.play}<span>自动</span></button>
@@ -6208,6 +6444,9 @@
       </div>
       <div class="xiv-panel" data-panel="settings">
         <h3>瀑光设置</h3>
+        <button type="button" class="xiv-download-zip" data-xiv="download" title="下载当前组的全部媒体（D）">
+          ${icons.download}<span>下载本组 ZIP</span><kbd>D</kbd>
+        </button>
         <label class="xiv-setting-row"><span>入口缩成圆形图标</span><input type="checkbox" data-setting="launchCompact"></label>
         <label class="xiv-setting-row"><span>打开时自动全屏</span><input type="checkbox" data-setting="autoFullscreen"></label>
         <label class="xiv-setting-row"><span>网格视频预览</span><input type="checkbox" data-setting="videoPreview"></label>
@@ -6238,6 +6477,7 @@
     state.diagnosticsPanel = state.root.querySelector('[data-panel="diagnostics"]');
     state.galleryQueuePanel = state.root.querySelector('[data-panel="queue"]');
     if (isGenericX810114Page()) {
+      state.xProfiles = createXProfileLoader();
       const button = state.root.querySelector('[data-xiv="queue-list"]');
       button.innerHTML = icons.creators;
       button.classList.add("xd-switch");
@@ -6262,7 +6502,10 @@
     state.root.querySelector('[data-xiv="more"]').addEventListener("click", () => setColumns(state.columns + 1));
     state.root.querySelector('[data-xiv="theme"]').addEventListener("click", toggleTheme);
     state.root.querySelector('[data-xiv="full"]').addEventListener("click", toggleFullscreen);
-    state.root.querySelector('[data-xiv="download"]').addEventListener("click", downloadZip);
+    state.root.querySelector('[data-xiv="download"]').addEventListener("click", () => {
+      closePanels();
+      void downloadZip();
+    });
     state.root.querySelector('[data-xiv="favzip"]').addEventListener("click", () => downloadZip("favorites"));
     state.root.querySelector('[data-xiv="links"]').addEventListener("click", exportLinks);
     state.root.querySelector('[data-xiv="auto"]').addEventListener("click", toggleAutoScroll);
@@ -6413,7 +6656,7 @@
       tile.dataset.url = url;
       tile.dataset.urlKey = key;
       tile.hidden = !mediaMatchesFilter(url);
-      const media = !tile.hidden && (index < 18 || typeof IntersectionObserver !== "function")
+      const media = !tile.hidden && (index < (state.xProfiles ? Math.max(6, state.columns * 2) : 18) || typeof IntersectionObserver !== "function")
         ? createTileMedia(url, index)
         : createTileMediaPlaceholder(url);
       tile.dataset.mediaMounted = media.className === "xiv-media-placeholder" ? "false" : "true";
@@ -6739,6 +6982,14 @@
     state.tileScrollTop = null;
     state.tileScrollVelocity = 0;
     state.tileScrollPeakUntil = 0;
+    if (state.xProfiles) {
+      for (const tile of state.nearMediaTiles) {
+        const img = tile.querySelector(":scope > img");
+        if (!img || img.complete) continue;
+        img.onerror = null;
+        img.removeAttribute("src");
+      }
+    }
     state.nearMediaTiles.clear();
     state.grid?.querySelectorAll('video, .xiv-preview-frame').forEach(media => {
       const video = media.__flowLensPreviewVideo || (media.tagName === "VIDEO" ? media : null);
@@ -7973,6 +8224,7 @@
   async function closeViewer() {
     if (!state.root) return;
     state.xDirectory?.stop();
+    state.xProfiles?.stop();
     state.xBrowseQueue = null;
     state.parkWaitingForCreators = false;
     state.parkLoadingMore?.abort();

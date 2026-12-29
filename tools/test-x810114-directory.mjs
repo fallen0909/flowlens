@@ -15,12 +15,17 @@ const blocked = { username: "Hidden", tags: { Island: 2 }, total_urls: 8 };
 let url = site + "/Alice", failSwitch = false, staleResolve;
 let statsMode = "normal";
 const requests = [];
+const saved = new Map();
 const response = data => ({ ok: true, json: async () => data });
 const state = { active: true, xCurrentCard: alice, gallerySwitchGeneration: 0 };
 const context = {
   document, state, URL, URLSearchParams, AbortController, DOMException, location: { origin: site },
-  localStorage: { getItem: key => key === "block-map" ? '{"hidden":true}' : null },
-  setTimeout: (f,ms) => setTimeout(f,ms===800 || ms===350 ? 1 : ms), clearTimeout,
+  localStorage: {
+    getItem: key => key === "block-map" ? '{"hidden":true}' : saved.get(key) || null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key)
+  },
+  setTimeout: (f,ms) => setTimeout(f,ms===800 || ms===350 || ms===1000 || ms===2000 ? 1 : ms), clearTimeout,
   activeGalleryQueueUrl: () => url, refreshGalleryQueue() {},
   switchGalleryTarget: async target => {
     state.gallerySwitchGeneration++;
@@ -103,18 +108,87 @@ console.log("PASS offline state, superseded response, handle filter and reset");
 const stats = el(".xd-stats"), totals = el(".xd-totals");
 await stats.onclick();
 assert.match(totals.textContent,/公开列表合计 3 位博主 · 27 条媒体 · 图片缺 1 人数据 · 视频缺 1 人数据/);
+const restored = () => {
+  const fresh = document.createElement("div");
+  context.createXDirectory(fresh);
+  return { stats: fresh.querySelector(".xd-stats"), totals: fresh.querySelector(".xd-totals") };
+};
+const beforeRestore = requests.length;
+assert.equal(restored().stats.textContent, "重新统计");
+assert.equal(restored().totals.textContent, totals.textContent);
+assert.equal(requests.length, beforeRestore);
+assert.equal(saved.size, 1);
+assert.ok(![...saved.values()][0].includes("alice"));
+await tick();
 statsMode = "stuck";
 await stats.onclick();
 assert.match(totals.textContent,/读取中断/);
+const fresh = restored();
+assert.equal(fresh.stats.textContent, "继续统计");
+assert.match(fresh.totals.textContent,/上次已统计 2 位/);
 statsMode = "normal";
+const beforeResume = requests.length;
+await fresh.stats.onclick();
+assert.match(fresh.totals.textContent,/合计 3 位/);
+assert.equal(requests.length, beforeResume + 1);
+assert.match(requests.at(-1), /after=Bob/);
+assert.equal(saved.size, 1);
+console.log("PASS persisted checkpoints resume after reload, completed counts restore without requests or saved usernames");
 await stats.onclick();
 assert.match(totals.textContent,/合计 3 位/);
 statsMode = "interrupted";
+const beforeFailure = requests.length;
 await stats.onclick();
+assert.equal(requests.length, beforeFailure + 3);
 assert.match(totals.textContent,/读取中断/);
+assert.match(restored().totals.textContent,/合计 3 位/);
 statsMode = "normal";
 const pending = stats.onclick();
 directory.stop();
 await pending;
 assert.match(totals.textContent,/暂停/);
 console.log("PASS case-insensitive unique counts, incomplete fields, stuck cursor, resume, errors and cancellation");
+
+const cacheState = { active:true, mediaFilter:"all", columns:3, stage:{clientWidth:1200}, galleryQueue:[], xProfiles:true };
+let calls = 0, complete;
+const mock = { state:cacheState, Date, setTimeout, clearTimeout, AbortController, navigator:{connection:{}},
+  activeGalleryQueueUrl:()=>site + "/Alice", document:{hidden:false}, window:{devicePixelRatio:1}, URL,
+  fetchX810114ProfileData: async (url,signal) => {
+    calls++;
+    return new Promise((resolve,reject) => {
+      complete = resolve;
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  }
+};
+vm.runInNewContext(["x810114ProfileName","xGridPreview","createXProfileLoader"].map(extract).join("\n"), mock);
+const loader = mock.createXProfileLoader();
+const orig = "https://video-cf.twimg.com/media/photo?format=jpg&name=orig";
+assert.equal(mock.xGridPreview(orig), orig.replace("orig","small"));
+assert.equal(mock.xGridPreview(orig + "&sig=x"),orig + "&sig=x");
+mock.window.devicePixelRatio = 2;
+assert.equal(mock.xGridPreview(orig),orig.replace("orig","medium"));
+const bobUrl = site + "/Bob";
+const aborter = new AbortController();
+const full = {timeline:[{url:orig}],total_urls:1};
+loader.prepare(bobUrl, 0);
+await tick();
+assert.equal(calls,1);
+const joined = loader.read(bobUrl, aborter.signal);
+complete(full);
+assert.equal(await joined,full);
+assert.equal(await loader.read(bobUrl, aborter.signal),full);
+assert.equal(calls,1);
+loader.stop();
+mock.navigator.connection.saveData = true;
+loader.prepare(bobUrl,0);
+await tick();
+assert.equal(calls,1);
+mock.navigator.connection.saveData = false;
+loader.prepare(bobUrl,0);
+await tick();
+const interrupted = loader.read(bobUrl,aborter.signal);
+aborter.abort();
+await assert.rejects(interrupted,{name:"AbortError"});
+assert.equal(calls,2);
+console.log("PASS shared warm-up and navigation, repeat cache, cancellation, data saver and signed URLs");
