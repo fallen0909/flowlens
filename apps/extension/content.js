@@ -216,6 +216,9 @@
     lastDownloadScope: "all",
     collectionBase: "",
     x810114ApiMode: false,
+    xDirectory: null,
+    xBrowseQueue: null,
+    xCurrentCard: null,
     cosluna: null,
     parkDirectory: location.hostname === "flj-park.com" && /^\/creators\/?$/.test(location.pathname),
     parkAuthors: null,
@@ -599,6 +602,50 @@
     .xiv-queue-count { color: rgba(255,255,255,.58); font: 750 12px/1 system-ui, sans-serif; }
     #xiv-root[data-theme="light"] .xiv-queue-count { color: rgba(0,0,0,.5); }
     .xiv-queue-list { max-height: min(62vh, 520px); overflow: auto; padding: 8px; overscroll-behavior: contain; }
+    #xiv-root .xiv-directory[data-open="true"] {
+      display: flex; flex-direction: column; width: min(416px, calc(100vw - 24px));
+      top: max(60px, calc(env(safe-area-inset-top, 0px) + 54px));
+      max-height: calc(100vh - 80px); max-height: calc(100dvh - 80px - env(safe-area-inset-top, 0px));
+      padding: 0; background: #181a20; color: #f6f7fb; font: 500 13px/1.45 system-ui,sans-serif;
+      --xd-blue: #a9c5ff; --xd-muted: #abb2c3; --xd-line: #ffffff16; --xd-tint: #669aff24;
+    }
+    #xiv-root[data-theme="light"] .xiv-directory[data-open="true"] {
+      background: #fff; color: #171c29; --xd-blue: #275bb1; --xd-muted: #58647b; --xd-line: #101b3315; --xd-tint: #eaf1ff;
+    }
+    .xiv-directory .xd-head { padding: 13px 15px 10px; border-bottom: 1px solid var(--xd-line); }
+    .xiv-directory .xd-row { display:flex; align-items:center; gap:8px; }
+    .xiv-directory .xd-row strong { font-size:17px; margin-right:auto; }
+    .xiv-directory button { color:inherit; border:0; background:none; cursor:pointer; font:inherit; padding:0; }
+    .xiv-directory button:focus-visible { outline:2px solid var(--xd-blue); outline-offset:-2px; }
+    .xiv-directory .xd-link { color:var(--xd-blue); font-weight:650; padding:6px; }
+    .xiv-directory .xd-close { width:30px; height:30px; font-size:21px; line-height:1; border-radius:50%; background:var(--xd-line); }
+    .xiv-directory .xd-search { width:100%; box-sizing:border-box; margin:10px 0 6px; padding:9px 12px; background:var(--xd-line);
+      color:inherit; border:1px solid transparent; border-radius:10px; font:500 14px/1.45 system-ui,sans-serif; }
+    .xiv-directory .xd-search:focus { outline:1px solid var(--xd-blue); }
+    .xiv-directory .xd-search::placeholder, .xiv-directory .xd-note { color:var(--xd-muted); }
+    .xiv-directory .xd-note { font-size:12px; padding:3px 0; overflow-wrap:anywhere; }
+    .xiv-directory .xd-list { min-height:0; max-height: min(68vh,640px); overflow:auto; overscroll-behavior:contain; padding:0 8px 6px; }
+    #xiv-topbar .xd-switch svg { width:21px; height:21px; }
+    #xiv-root:has(.xiv-directory[data-open="true"]) #xiv-topbar .xd-switch { background:#3266d8; color:white; }
+    @media(max-width:820px) { #xiv-topbar .xd-switch { order:-1; } }
+    .xiv-directory .xd-card { border-bottom:1px solid var(--xd-line); padding:4px 8px 9px; }
+    .xiv-directory .xd-card[data-current=true] { background:var(--xd-tint); border-radius:12px; margin-top:6px; border:0; }
+    .xiv-directory .xd-person { display:flex; align-items:center; text-align:left; gap:11px; width:100%; padding:6px 0; }
+    .xiv-directory .xd-person:hover, .xiv-directory .xd-current { color:var(--xd-blue); }
+    .xiv-directory .xd-avatar { flex:none; width:46px; height:46px; border-radius:50%; background:var(--xd-tint); color:var(--xd-blue);
+      font:bold 18px/46px system-ui; text-align:center; overflow:hidden; position:relative; }
+    .xiv-directory .xd-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    .xiv-directory .xd-copy { flex:1; min-width:0; }
+    .xiv-directory .xd-copy b, .xiv-directory .xd-copy span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .xiv-directory .xd-copy b { font-size:15px; }
+    .xiv-directory .xd-counts { color:var(--xd-muted); font-size:12px; white-space:nowrap; text-align:right; }
+    .xiv-directory .xd-tags { margin-left:57px; display:flex; flex-wrap:wrap; gap:5px; }
+    .xiv-directory .xd-tag { color:var(--xd-blue); background:var(--xd-tint); font-size:12px; font-weight:600; padding:5px 9px;
+      border-radius:8px; max-width:100%; overflow-wrap:anywhere; }
+    .xiv-directory .xd-tag:hover, .xiv-directory .xd-tag[aria-pressed=true] { background:#3266d8; color:white; }
+    .xiv-directory .xd-more { display:block; margin:6px auto; padding:10px 20px; }
+    .xiv-directory [hidden] { display:none !important; }
+    @media(max-height:430px) { #xiv-root .xiv-directory[data-open="true"] { overflow:auto; } .xiv-directory .xd-list { flex:none; max-height:none; } }
     .xiv-queue-item {
       width: 100%; min-height: 66px; display: grid; grid-template-columns: 52px minmax(0,1fr) 18px;
       align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 12px;
@@ -752,6 +799,7 @@
     prevSet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6 9 12l6 6"/><path d="M20 6 14 12l6 6"/><path d="M4 5v14"/></svg>',
     nextSet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/><path d="M4 6l6 6-6 6"/><path d="M20 5v14"/></svg>',
     queueList: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m6 15 3.1-3.2a1.4 1.4 0 0 1 2 0L14 15"/><circle cx="13.5" cy="10" r="1"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/></svg>',
+    creators: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="7.5" r="3.8"/><path d="M2 20v-1.4C2 15.7 5 14 9 14s7 1.7 7 4.6V20M16 4a3.7 3.7 0 0 1 0 7.1M18.5 14.5c2.3.8 3.5 2.2 3.5 4.1V20"/></svg>',
     slow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M8 8l-4 4 4 4"/></svg>',
     fast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M16 8l4 4-4 4"/></svg>',
     top: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v10"/></svg>',
@@ -1249,15 +1297,15 @@
       if (sidebar.length && samePageUrl(docBase, activeGalleryQueueUrl())) {
         state.x810114ActiveSidebarQueue = sidebar;
       }
-      const liveSidebar = sidebar.length ? sidebar : state.x810114ActiveSidebarQueue || [];
+      const liveSidebar = state.xBrowseQueue || (sidebar.length ? sidebar : state.x810114ActiveSidebarQueue || []);
       const primary = liveSidebar.length ? liveSidebar : discovered.length > stored.length ? discovered : stored;
       const secondary = primary === discovered ? stored : discovered;
       primary.forEach(remember);
-      secondary.forEach(remember);
+      if (!state.xBrowseQueue) secondary.forEach(remember);
       if (isQueueCandidateUrl(current)) remember(current);
       state.galleryQueue = merged;
       state.galleryQueueIndex = galleryQueueIndexForUrl(merged, current);
-      if (merged.length > 1) writeStoredGalleryQueue(merged);
+      if (!state.xBrowseQueue && merged.length > 1) writeStoredGalleryQueue(merged);
       syncGalleryQueueButtons();
       return;
     }
@@ -1310,11 +1358,11 @@
       if (sidebar.length && samePageUrl(docBase, activeGalleryQueueUrl())) {
         state.x810114ActiveSidebarQueue = sidebar;
       }
-      const liveSidebar = sidebar.length ? sidebar : state.x810114ActiveSidebarQueue || [];
+      const liveSidebar = state.xBrowseQueue || (sidebar.length ? sidebar : state.x810114ActiveSidebarQueue || []);
       const primary = liveSidebar.length ? liveSidebar : discovered.length > stored.length ? discovered : stored;
       const secondary = primary === discovered ? stored : discovered;
       primary.forEach(remember);
-      secondary.forEach(remember);
+      if (!state.xBrowseQueue) secondary.forEach(remember);
       if (isQueueCandidateUrl(current)) remember(current);
       if (merged.length < 2) {
         window.setTimeout(() => refreshGalleryQueue(), 120);
@@ -1322,7 +1370,7 @@
       }
       state.galleryQueue = merged;
       state.galleryQueueIndex = galleryQueueIndexForUrl(merged, current);
-      writeStoredGalleryQueue(merged);
+      if (!state.xBrowseQueue) writeStoredGalleryQueue(merged);
       syncGalleryQueueButtons();
       return true;
     }
@@ -1402,7 +1450,7 @@
     const sidebar = state.x810114ActiveSidebarQueue?.length
       ? state.x810114ActiveSidebarQueue : collectX810114SidebarProfileQueue(document);
     const activeUrl = state.pendingGalleryUrl || state.galleryQueueCursorUrl || activeGalleryQueueUrl();
-    const queues = [sidebar, state.galleryQueue, readStoredGalleryQueue()]
+    const queues = [state.xBrowseQueue, sidebar, state.galleryQueue, readStoredGalleryQueue()]
       .map(list => [...new Set((list || []).map(normalizedPageUrl).filter(isQueueCandidateUrl))]);
     const queue = queues.find(list => galleryQueueIndexForUrl(list, activeUrl) >= 0) || queues.find(list => list.length > 1) || [];
     if (queue.length < 2) return "";
@@ -1456,7 +1504,7 @@
       if (listButton.disabled !== disabled) listButton.disabled = disabled;
       const enabled = total ? "true" : "false";
       if (listButton.dataset.enabled !== enabled) listButton.dataset.enabled = enabled;
-      const title = total ? `组列表（${index || 0}/${total}）` : "组列表（尚未识别到内容）";
+      const title = isGenericX810114Page() ? "切换博主 · 搜索标签" : total ? `组列表（${index || 0}/${total}）` : "组列表（尚未识别到内容）";
       if (listButton.title !== title) listButton.title = title;
     }
     renderGalleryQueuePanel();
@@ -1551,9 +1599,399 @@
     }
   }
 
+  async function fetchXDirectoryPage(path, signal) {
+    const url = "https://x.moonchan.xyz/api/twitter/v2/" + path;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.throwIfAborted();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timeout = setTimeout(cancel, 11000);
+    try {
+      let data;
+      try {
+        let response = await fetch(url, { credentials: "omit", signal: controller.signal });
+        if ([400, 422].includes(response.status) && path.includes("limit=100")) {
+          response = await fetch(url.replace("limit=100", "limit=25"), { credentials: "omit", signal: controller.signal });
+        }
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        data = await response.json();
+      } catch (error) {
+        controller.signal.throwIfAborted();
+        if (!(error instanceof TypeError)) throw error;
+        const reply = await waitWithSignal(fetchTextViaBackground(url, location.href, controller.signal, 6000), controller.signal);
+        if (!reply?.ok) throw error;
+        data = JSON.parse(reply.text);
+      }
+      controller.signal.throwIfAborted();
+      const rows = Array.isArray(data) ? data : data?.users;
+      if (!Array.isArray(rows) || data.error || rows.some(row => !/^[A-Za-z0-9_]{1,64}$/.test(row?.username || ""))) {
+        throw new Error("无效的博主列表");
+      }
+      return { rows, total: Number.isSafeInteger(data.total) ? data.total : null,
+        done: data.has_more === false || (!rows.length && data.has_more !== true) };
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  function xDirectoryCounts(card) {
+    const count = value => /^\d+$/.test(String(value)) && Number.isSafeInteger(+value) ? +value : null;
+    const photos = count(card.photo_count), videos = count(card.video_count);
+    const total = count(card.total_urls) ?? (photos != null && videos != null ? photos + videos : null);
+    return { photos, videos, total };
+  }
+
+  function xDirectoryFilters() {
+    const read = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+    const blocked = new Set(Object.entries(read("block-map") || {}).filter(([, v]) => v).map(([k]) => k.toLowerCase()));
+    const mode = !!(read("gay-mode") ?? read("tp_gay_mode_v1"));
+    const custom = read("gay-tags") || read("tp_gay_tags_v1");
+    const group = new Set(Array.isArray(custom) && custom.length ? custom.map(t => String(t).replace(/^#+/, "")) :
+      ["男性", "男娘", "人妖", "露屌", "阳痿", "男同"]);
+    const rules = read("tag-rules")?.block;
+    const excluded = Array.isArray(rules) ? rules.filter(t => !group.has(t)) : [];
+    if (!excluded.length) excluded.push("无关内容");
+    const categories = [["男性","女性","男女性交","二次元","其他","无关内容"], ["有马","AI去马","无马"]];
+    return card => {
+      const entries = Object.entries(card.tags || {});
+      const tags = entries.filter(([tag, score]) => score > 0 && !categories.some(set =>
+        set.includes(tag) && set.some(other => Number(card.tags[other]) > Number(score))))
+        .sort((a,b) => b[1] - a[1]).map(([t]) => t);
+      const inGroup = entries.some(([t, score]) => score >= 0 && group.has(t.replace(/^#+/, "")));
+      const hide = blocked.has(card.username.toLowerCase()) || (card.tags && mode !== inGroup) || tags.some(t => excluded.includes(t));
+      return { tags, hide };
+    };
+  }
+
+  function createXDirectory(panel) {
+    panel.classList.add("xiv-directory");
+    panel.setAttribute("aria-label", "切换博主");
+    panel.innerHTML = `
+      <div class="xd-head">
+        <div class="xd-row"><strong>切换博主</strong>
+          <button type="button" class="xd-link xd-stats" title="逐页汇总公开列表，包含被筛选的账号，可随时暂停">统计全站</button>
+          <button type="button" class="xd-close" aria-label="关闭博主列表">×</button>
+        </div>
+        <div class="xd-note xd-totals" hidden></div>
+        <input class="xd-search" type="search" placeholder="搜索昵称、@账号或 #标签" aria-label="搜索昵称、账号或标签" autocomplete="off" maxlength="100">
+        <div class="xd-row"><div class="xd-note xd-status" role="status" style="flex:1"></div>
+          <button type="button" class="xd-link xd-reset" hidden>全部博主</button></div>
+      </div>
+      <div class="xd-list"></div>`;
+    const find = selector => panel.querySelector(".xd-" + selector);
+    const list = find("list"), search = find("search"), status = find("status"), reset = find("reset");
+    const totals = find("totals"), stats = find("stats");
+    const cards = new Map(), directory = new Set(), hits = new Set();
+    const key = name => String(name || "").toLowerCase();
+    const current = () => key(x810114ProfileName(activeGalleryQueueUrl()));
+    const urlFor = id => location.origin + "/" + cards.get(id).username;
+    let filter, active, lastCard, after = "", done = false, busy = false, failure = "";
+    let job, timer, shown = 35, matches = [], tagOffset = 0, tagTotal = null, tagMore = false;
+    const element = (type, cls, text) => {
+      const node = document.createElement(type);
+      node.className = "xd-" + cls;
+      if (type === "button") node.type = "button";
+      if (text != null) node.textContent = text;
+      return node;
+    };
+    function remember(card, target, overwrite = true) {
+      if (!/^[a-z0-9_]{2,64}$/i.test(card?.username || "")) return;
+      const id = key(card.username);
+      const old = cards.get(id) || {};
+      const next = { ...old };
+      for (const field of ["username", "nick", "avatar", "photo_count", "video_count", "total_urls", "tags"]) {
+        if (card[field] != null && card[field] !== "" && (overwrite || old[field] == null)) next[field] = card[field];
+      }
+      cards.set(id, next);
+      target?.add(id);
+    }
+    function seed() {
+      filter = xDirectoryFilters();
+      // The host stores only a small subset. Use it for immediate results while
+      // fetching the same public list/search pages as the sidebar.
+      const rail = state.x810114ActiveSidebarQueue || [];
+      for (const url of rail) remember({ username: x810114ProfileName(url) }, directory, false);
+      for (const label of document.querySelectorAll("aside span, .border-l span, [class~='w-1/4'] span")) {
+        if (label.closest("#xiv-root")) continue;
+        const match = label.textContent.trim().match(/^@\s*(\w+)(?:\s*[·•]\s*(\d+)\s*媒体)?$/);
+        if (!match) continue;
+        const container = label.closest(".cursor-pointer");
+        remember({ username: match[1], nick: label.previousElementSibling?.textContent?.trim(),
+          avatar: container?.querySelector("img")?.src, total_urls: match[2] }, directory, false);
+      }
+      try {
+        const cache = JSON.parse(localStorage.getItem("tp_v2_user_cards_cache_v1") || "{}");
+        for (const item of Object.values(cache)) {
+          if (Date.now() - item.savedAt < 1800000) remember(item.data, null, false);
+        }
+      } catch {}
+      active = current();
+      lastCard = state.xCurrentCard;
+      remember(lastCard);
+      if (active && !cards.has(active)) remember({ username: x810114ProfileName(activeGalleryQueueUrl()) });
+    }
+
+    function row(id, tags, selectedTag) {
+      const card = cards.get(id);
+      const wrapper = element("div", "card");
+      wrapper.dataset.current = String(id === active);
+      const person = element("button", "person");
+      person.dataset.person = id;
+      const avatar = element("span", "avatar", Array.from(String(card.nick || card.username))[0].toUpperCase());
+      const src = normalizeX810114ImageUrl(String(card.avatar || ""));
+      if (/^https:\/\/video-cf\.twimg\.com\//i.test(src)) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => img.remove();
+        img.src = src;
+        avatar.append(img);
+      }
+      const copy = element("span", "copy");
+      copy.append(element("b", "", card.nick || card.username), element("span", "note", "@" + card.username));
+      const { photos, videos, total } = xDirectoryCounts(card);
+      const counts = element("span", "counts");
+      const split = [photos != null && photos + " 图", videos != null && videos + " 视频"].filter(Boolean);
+      counts.append(element("div", "", split.length === 2 ? split.join(" · ") : total != null ? total + " 媒体" : split.join("") || "数量未知"));
+      if (split.length === 1 && total != null) counts.append(element("div", "", split[0]));
+      if (id === active) counts.append(element("b", "current", "正在浏览"));
+      person.append(avatar, copy, counts);
+      wrapper.append(person);
+      if (tags.length) {
+        const group = element("div", "tags");
+        for (const tag of tags) {
+          const chip = element("button", "tag", "#" + tag);
+          chip.dataset.tag = tag;
+          chip.setAttribute("aria-pressed", String(key(tag) === selectedTag));
+          group.append(chip);
+        }
+        wrapper.append(group);
+      }
+      return wrapper;
+    }
+
+    function render() {
+      const input = key(search.value.trim()), query = input.replace(/^[@#]/, "").trim();
+      const tagOnly = input.startsWith("#"), handleOnly = input.startsWith("@");
+      const ids = new Set([active, ...(query ? [...hits, ...cards.keys()] : directory)]);
+      const view = document.createDocumentFragment();
+      matches = [];
+      for (const id of ids) {
+        const card = cards.get(id);
+        if (!card) continue;
+        const { tags, hide } = filter(card);
+        if (hide && id !== active) continue;
+        const local = tagOnly ? tags.some(t => key(t) === query) :
+          id.includes(query) || (!handleOnly && (key(card.nick).includes(query) || tags.some(t => key(t).includes(query))));
+        if (query && !local && (!hits.has(id) || (tagOnly && card.tags))) continue;
+        matches.push(id);
+        if (matches.length <= shown) view.append(row(id, tags, tagOnly ? query : ""));
+      }
+      reset.hidden = !input;
+      const summary = tagOnly && tagTotal != null ? "标签共 " + tagTotal + " 人 · 显示 " + Math.min(matches.length, shown) + " 人" :
+        query ? matches.length + " 位匹配" : "已载入 " + matches.length + " 位";
+      status.textContent = summary + (busy ? " · 正在查询…" : failure ? " · " + failure :
+        query && !matches.length ? " · 换个关键词试试" : " · 点标签找同类");
+      if (matches.length > shown || (!busy && (failure || tagMore || (!query && !done)))) {
+        const more = element("button", "link", matches.length > shown ? "显示更多" : failure ? "重试" : "加载更多博主");
+        more.classList.add("xd-more");
+        view.append(more);
+      }
+      list.replaceChildren(view);
+    }
+    function cancelQuery() {
+      clearTimeout(timer);
+      job?.abort();
+      job = null;
+      busy = false;
+    }
+    async function load() {
+      cancelQuery();
+      const request = job = new AbortController();
+      busy = true;
+      failure = "";
+      render();
+      const raw = search.value.trim(), q = raw.replace(/^[@#]/, "").trim();
+      const byTag = raw.startsWith("#") && q && q !== "." && q !== "..";
+      const modes = raw.startsWith("#") ? ["tag"] : raw.startsWith("@") ? ["username"] : ["username", "nick", "tag"];
+      const paths = q ? modes.map(by => "search?" + new URLSearchParams({ q, by, limit: "100" })) :
+        ["users?limit=25" + (after ? "&after=" + encodeURIComponent(after) : "")];
+      const pages = await Promise.allSettled(paths.map(async path => {
+        if (byTag) {
+          try {
+            const tagPage = await fetchXDirectoryPage("tags/" + encodeURIComponent(q) + "/users?limit=25&offset=" + tagOffset + "&sort=weight", request.signal);
+            return { ...tagPage, byTag: true };
+          } catch (error) {
+            if (request.signal.aborted || tagOffset) throw error;
+            // Older deployments only support the sidebar's short search.
+          }
+        }
+        return fetchXDirectoryPage(path, request.signal);
+      }));
+      if (request !== job) return;
+      for (const result of pages) {
+        if (result.status === "rejected") {
+          failure = pages.some(p => p.status === "fulfilled") ? "部分查询失败" : "联网失败，仅显示本地结果";
+          continue;
+        }
+        const page = result.value;
+        const before = hits.size;
+        for (const card of page.rows) remember(card, q ? hits : directory);
+        if (page.byTag) {
+          tagOffset += page.rows.length;
+          tagTotal = page.total ?? tagTotal;
+          tagMore = !page.done && hits.size > before && (tagTotal == null || tagOffset < tagTotal);
+        }
+        if (!q) {
+          const next = page.rows.at(-1)?.username;
+          done = page.done || !next || key(next) === key(after);
+          after = next || after;
+        }
+      }
+      busy = false;
+      render();
+    }
+    function change(immediate) {
+      cancelQuery();
+      hits.clear();
+      tagMore = false;
+      tagOffset = 0;
+      tagTotal = null;
+      failure = "";
+      shown = 35;
+      list.scrollTop = 0;
+      const q = search.value.trim().replace(/^[@#]/, "").trim();
+      if (!q && state.xBrowseQueue) {
+        state.xBrowseQueue = null;
+        refreshGalleryQueue();
+      }
+      if (q || (!after && !done)) {
+        if (immediate) return void load();
+        busy = true;
+        timer = setTimeout(load, 350);
+      }
+      render();
+    }
+    search.addEventListener("input", event => { if (!event.isComposing) change(false); });
+    search.addEventListener("compositionend", () => change(false));
+    search.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); change(true); search.blur(); }
+    });
+    reset.onclick = () => { search.value = ""; change(true); };
+    find("close").onclick = () => { panel.dataset.open = "false"; };
+    list.addEventListener("click", async event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.dataset.tag) {
+        search.value = "#" + button.dataset.tag;
+        change(true);
+        return;
+      }
+      if (button.classList.contains("xd-more")) {
+        if (matches.length > shown) { shown += 35; render(); }
+        else await load();
+        return;
+      }
+      const id = button.dataset.person;
+      if (!cards.has(id)) return;
+      const queue = matches.map(urlFor);
+      const changed = id !== current() || state.pendingGalleryUrl;
+      if (changed) {
+        status.textContent = "正在切换到 @" + cards.get(id).username + "…";
+        const operation = switchGalleryTarget(urlFor(id), status.textContent);
+        const generation = state.gallerySwitchGeneration;
+        const ok = await operation;
+        if (!state.active || generation !== state.gallerySwitchGeneration) return;
+        if (!ok) {
+          status.textContent = "无法加载 @" + cards.get(id).username + "，已保留当前内容，可重试";
+          return;
+        }
+      }
+      panel.dataset.open = "false";
+      state.xBrowseQueue = queue.length > 1 ? queue : null;
+      state.galleryQueueCursorUrl = "";
+      refreshGalleryQueue();
+    });
+
+    // The list is cursor-based. Sum only complete, unique rows, independently
+    // of the viewer's filters. Keep no timelines or avatars in the accumulator.
+    let scan, running;
+    function showTotal(label) {
+      const n = value => value.toLocaleString("zh-CN");
+      const parts = [label + " " + n(scan.names.size) + " 位博主"];
+      for (const [field, unit] of [["total","条媒体"],["photos","张图片"],["videos","个视频"]]) {
+        if (scan.missing[field]) parts.push(unit.slice(1) + "缺 " + n(scan.missing[field]) + " 人数据");
+        else parts.push(n(scan[field]) + " " + unit);
+      }
+      totals.hidden = false;
+      totals.textContent = parts.join(" · ");
+    }
+    async function runStats() {
+      if (running) { running.abort(); return; }
+      if (!scan || scan.done) scan = { names: new Set(), after: "", photos: 0, videos: 0, total: 0,
+        missing: { photos: 0, videos: 0, total: 0 } };
+      const request = running = new AbortController();
+      stats.textContent = "暂停统计";
+      showTotal("统计中");
+      try {
+        while (!scan.done) {
+          const page = await fetchXDirectoryPage("users?limit=100" + (scan.after ? "&after=" + encodeURIComponent(scan.after) : ""), request.signal);
+          request.signal.throwIfAborted();
+          const before = scan.names.size;
+          for (const card of page.rows) {
+            const id = key(card.username);
+            if (scan.names.has(id)) continue;
+            scan.names.add(id);
+            for (const [field, value] of Object.entries(xDirectoryCounts(card))) {
+              if (value == null) scan.missing[field]++;
+              else scan[field] += value;
+            }
+          }
+          if (!page.done && (scan.names.size === before || key(page.rows.at(-1)?.username) === key(scan.after))) {
+            throw new Error("分页停滞");
+          }
+          scan.done = page.done;
+          scan.after = page.rows.at(-1)?.username || scan.after;
+          showTotal(scan.done ? "公开列表合计" : "统计中");
+          if (!scan.done) await waitWithSignal(new Promise(resolve => setTimeout(resolve, 800)), request.signal);
+        }
+      } catch {
+        showTotal(request.signal.aborted ? "已暂停，已统计" : "读取中断，已统计");
+      } finally {
+        running = null;
+        stats.textContent = scan.done ? "重新统计" : "继续统计";
+      }
+    }
+    stats.onclick = runStats;
+    return {
+      open(tag) {
+        seed();
+        if (tag) {
+          search.value = "#" + tag;
+          change(true);
+          return;
+        }
+        render();
+        if (!busy && (failure || (!search.value && !after && !done) || (search.value && !hits.size))) void load();
+        list.scrollTop = 0;
+      },
+      sync() {
+        if (panel.dataset.open !== "true" || (active === current() && lastCard === state.xCurrentCard)) return;
+        active = current();
+        lastCard = state.xCurrentCard;
+        remember(lastCard);
+        render();
+      },
+      stop() { cancelQuery(); running?.abort(); }
+    };
+  }
+
   function renderGalleryQueuePanel() {
     const panel = state.galleryQueuePanel;
     if (!panel || panel.dataset.open !== "true") return;
+    if (state.xDirectory) return state.xDirectory.sync();
     const list = panel.querySelector(".xiv-queue-list");
     const count = panel.querySelector(".xiv-queue-count");
     if (!list || !count) return;
@@ -1617,10 +2055,10 @@
     });
   }
 
-  function toggleGalleryQueuePanel() {
+  function toggleGalleryQueuePanel(tag = "") {
     if (!state.galleryQueuePanel) return;
     const open = state.galleryQueuePanel.dataset.open === "true";
-    if (open) {
+    if (open && !tag) {
       state.galleryQueuePanel.dataset.open = "false";
       return;
     }
@@ -1629,6 +2067,11 @@
     if (state.parkAuthors && state.galleryQueue.length < 2) void loadParkAuthors(state.parkAuthors);
     closePanels("queue");
     state.galleryQueuePanel.dataset.open = "true";
+    if (isGenericX810114Page()) {
+      state.xDirectory ||= createXDirectory(state.galleryQueuePanel);
+      state.xDirectory.open(tag);
+      return;
+    }
     renderGalleryQueuePanel();
     requestAnimationFrame(() => {
       state.galleryQueuePanel?.querySelector('.xiv-queue-item[data-current="true"]')?.scrollIntoView?.({ block: "nearest" });
@@ -4811,6 +5254,12 @@
   }
 
   function applyX810114ProfileData(data) {
+    if (data.username || data.account_info) {
+      const { username, account_info, tags, photo_count, video_count, total_urls } = data;
+      state.xCurrentCard = { username: username || account_info?.name || x810114ProfileName(), nick: account_info?.nick,
+        avatar: account_info?.profile_image, tags, photo_count, video_count, total_urls };
+      state.xDirectory?.sync();
+    }
     const timeline = Array.isArray(data.timeline) ? data.timeline : [];
     state.expectedImages = Math.max(state.expectedImages || 0, Number(data.total_urls || timeline.length || 0));
     for (const item of timeline) {
@@ -5788,6 +6237,24 @@
     state.settingsPanel = state.root.querySelector('[data-panel="settings"]');
     state.diagnosticsPanel = state.root.querySelector('[data-panel="diagnostics"]');
     state.galleryQueuePanel = state.root.querySelector('[data-panel="queue"]');
+    if (isGenericX810114Page()) {
+      const button = state.root.querySelector('[data-xiv="queue-list"]');
+      button.innerHTML = icons.creators;
+      button.classList.add("xd-switch");
+      button.title = "切换博主 · 搜索标签";
+      button.setAttribute("aria-label", button.title);
+      // Host profile chips are passive spans. Ignore the site's tag editor.
+      const selector = '#root span[title^="权重:"]';
+      style.textContent += selector + '{cursor:pointer}' + selector + ':hover{text-decoration:underline}';
+      document.addEventListener("click", event => {
+        if (state.active || event.defaultPrevented || !event.isTrusted || !isGenericX810114Page()) return;
+        const chip = event.target?.closest?.(selector);
+        const tag = chip?.textContent?.trim();
+        if (!tag || chip.closest("button, a, [role=dialog]")) return;
+        void openViewer();
+        if (state.active) toggleGalleryQueuePanel(tag);
+      }, true);
+    }
 
     state.root.querySelector('[data-xiv="close"]').addEventListener("click", closeViewer);
     state.root.querySelector('[data-xiv="filter"]').addEventListener("change", (event) => setMediaFilter(event.target.value));
@@ -5801,7 +6268,7 @@
     state.root.querySelector('[data-xiv="auto"]').addEventListener("click", toggleAutoScroll);
     state.root.querySelector('[data-xiv="prev-set"]').addEventListener("click", () => navigateGalleryQueue(-1));
     state.root.querySelector('[data-xiv="next-set"]').addEventListener("click", () => navigateGalleryQueue(1));
-    state.root.querySelector('[data-xiv="queue-list"]').addEventListener("click", toggleGalleryQueuePanel);
+    state.root.querySelector('[data-xiv="queue-list"]').addEventListener("click", () => toggleGalleryQueuePanel());
     state.galleryQueuePanel.addEventListener("click", (event) => {
       const item = event.target?.closest?.(".xiv-queue-item[data-queue-index]");
       if (item) void jumpToGalleryQueueIndex(item.dataset.queueIndex);
@@ -7505,6 +7972,8 @@
 
   async function closeViewer() {
     if (!state.root) return;
+    state.xDirectory?.stop();
+    state.xBrowseQueue = null;
     state.parkWaitingForCreators = false;
     state.parkLoadingMore?.abort();
     state.parkAuthors?.controller.abort();
@@ -9458,6 +9927,7 @@
 
   function onKeydown(event) {
     const target = event.target;
+    if (target?.matches?.(".xd-search") && event.key !== "Escape") return;
     const isTyping = target?.matches?.("input, textarea, select, [contenteditable='true'], [contenteditable='']");
     if (!state.active && !isTyping && event.key.toLowerCase() === "g") {
       claimEvent(event);
@@ -9560,6 +10030,9 @@
 
   function installControlApi() {
     window.__flowLensControl = {
+      openProfileTag(tag) {
+        if (state.active && isGenericX810114Page() && typeof tag === "string" && tag) toggleGalleryQueuePanel(tag);
+      },
       refreshMediaFilter(tiles) { applyMediaFilter(tiles); updateCounter(); },
       getMediaFilter() {
         return state.mediaFilter;

@@ -14,7 +14,7 @@
     document.getElementById(BUTTON_ID)?.remove();
   }
 
-  async function activate() {
+  async function activate(tag = "") {
     if (activating) return;
     if (window.__flowLensViewer && window.__flowLensControl) {
       chrome.runtime.sendMessage({ type: "FLOWLENS_ACTIVATE" });
@@ -27,6 +27,7 @@
       const response = await chrome.runtime.sendMessage({ type: "FLOWLENS_ACTIVATE" });
       if (!response?.ok) throw new Error(response?.error || "启动失败");
       removeBootstrapButton();
+      if (tag) window.__flowLensControl?.openProfileTag?.(tag);
     } catch (error) {
       if (button) {
         button.dataset.loading = "false";
@@ -68,6 +69,7 @@
         }
         #${BUTTON_ID}:hover { transform: translateY(-1px); }
         #${BUTTON_ID}[data-loading="true"] { opacity: .55; pointer-events: none; }
+        ${location.hostname === "x.810114.xyz" ? '#root span[title^="权重:"] { cursor:pointer } #root span[title^="权重:"]:hover { text-decoration:underline }' : ""}
       `;
       document.documentElement.append(style, button);
     }
@@ -81,6 +83,14 @@
       ensureButton();
     }
   }
+
+  // Most extension modules are loaded lazily, including the tag panel.
+  if (location.hostname === "x.810114.xyz") document.addEventListener("click", event => {
+    if (window.__flowLensViewer || event.defaultPrevented || !event.isTrusted) return;
+    const chip = event.target?.closest?.('#root span[title^="权重:"]');
+    const tag = chip?.textContent?.trim();
+    if (tag && !chip.closest("button, a, [role=dialog]")) void activate(tag);
+  }, true);
 
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.repeat || isTyping(event.target)) return;
