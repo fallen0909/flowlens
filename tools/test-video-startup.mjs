@@ -46,6 +46,14 @@ function setup() {
 }
 
 {
+  const {context, primary, tick, timers} = setup();
+  primary.dataset.previewLoading = "true";
+  context.setVideoSourceWithFallback(primary,url,false);
+  assert.equal([...timers.values()][0].delay,3200);
+  tick();
+  assert.equal(primary.src,alt);
+}
+{
   const {start, primary, player, requests, activations, children, tick} = setup();
   start();tick();
   const spare = [...children][1];

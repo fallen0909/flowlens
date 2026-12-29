@@ -149,3 +149,44 @@ assert.equal(state.videoPreloads.size, 1);
 context.clearVideoPreloads();
 assert.equal(timers.size, 0);
 console.log("PASS photo lookahead, long mobile video priority, in-place promotion, filtering and timeout cleanup");
+
+vm.runInContext(core.slice(core.indexOf("  function clearGridVideoIntent("), core.indexOf("  function takeVideoPreload(")), context);
+Object.assign(state, {active:true, xProfiles:{}, lightboxVideoPlayer:null, settings:{videoPreview:true}});
+state.lightbox.dataset.active = "false";
+context.videoSourceCandidates = url => [url, url + "?fallback"];
+const tileFor = url => ({dataset:{url}, isConnected:true, querySelector:()=>true});
+const first = tileFor("first.mp4"), second = tileFor("second.mp4");
+const plan = () => context.planGridVideo([], [{tile:first}, {tile:second}], {top:0,bottom:800}, {});
+const flushIntent = () => {
+  const timer = state.gridVideoIntent.timer;
+  const run = timers.get(timer);
+  timers.delete(timer);
+  run();
+};
+plan();
+const initialTimer = state.gridVideoIntent.timer;
+plan();
+assert.equal(state.gridVideoIntent.timer, initialTimer);
+flushIntent();
+assert.deepEqual([...state.videoPreloads.keys()], ["first.mp4"]);
+context.queueGridVideoIntent({type:"pointerdown", pointerType:"touch", button:0, target:{closest:()=>second}});
+assert.deepEqual([...state.videoPreloads.keys()], ["second.mp4"]);
+const staged = state.videoPreloads.get("second.mp4").player;
+staged.video.readyState = 2;
+staged.video.emit("loadeddata");
+assert.equal(staged.video.preload, "metadata");
+context.clearGridVideoIntent("second.mp4");
+assert.equal(context.takeVideoPreload("second.mp4"), staged);
+plan();
+context.clearVideoPreloads();
+assert.equal(timers.size, 0);
+for (const connection of [{saveData:true}, {effectiveType:"3g"}, {effectiveType:"slow-2g"}]) {
+  context.navigator.connection = connection;
+  plan();
+  assert.equal(state.gridVideoIntent, null);
+}
+context.navigator.connection = {};
+state.settings.videoPreview = false;
+plan();
+assert.equal(state.gridVideoIntent, null);
+console.log("PASS one grid player, stable prediction, touch takeover, promotion, teardown and data limits");

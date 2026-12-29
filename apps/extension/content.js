@@ -345,6 +345,7 @@
     state.themeManual = state.settings.theme !== "system";
     state.theme = state.themeManual ? state.settings.theme : systemTheme();
     if (state.root) state.root.dataset.theme = state.theme;
+    if (state.gridVideoIntent && state.settings.videoPreview === false) clearGridVideoIntent();
     if (state.grid) {
       state.grid.style.setProperty("--xiv-columns", state.columns);
       rebuildMasonry();
@@ -1613,7 +1614,8 @@
     const cancel = () => controller.abort();
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
-    const timeout = setTimeout(cancel, 11000);
+    const statsRequest = path.startsWith("users?limit=100");
+    const timeout = setTimeout(cancel, statsRequest ? 11000 : 7500);
     try {
       let data;
       try {
@@ -1637,6 +1639,9 @@
       }
       return { rows, total: Number.isSafeInteger(data.total) ? data.total : null,
         done: data.has_more === false || (!rows.length && data.has_more !== true) };
+    } catch (error) {
+      if (controller.signal.aborted && !signal.aborted) throw new Error("请求超时");
+      throw error;
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
@@ -1731,7 +1736,7 @@
       try {
         const cache = JSON.parse(localStorage.getItem("tp_v2_user_cards_cache_v1") || "{}");
         for (const item of Object.values(cache)) {
-          if (Date.now() - item.savedAt < 1800000) remember(item.data, null, false);
+          if (Date.now() - item?.savedAt < 7 * 86400000) remember(item.data, null, false);
         }
       } catch {}
       active = current();
@@ -1783,7 +1788,9 @@
     function render() {
       const input = key(search.value.trim()), query = input.replace(/^[@#]/, "").trim();
       const tagOnly = input.startsWith("#"), handleOnly = input.startsWith("@");
+      const localFallback = !query && (failure || (busy && !after));
       const ids = new Set([active, ...(query ? [...hits, ...cards.keys()] : directory)]);
+      if (localFallback) for (const id of cards.keys()) ids.add(id);
       const view = document.createDocumentFragment();
       matches = [];
       for (const id of ids) {
@@ -1800,7 +1807,7 @@
       reset.hidden = !input;
       const summary = tagOnly && tagTotal != null ? "标签共 " + tagTotal + " 人 · 显示 " + Math.min(matches.length, shown) + " 人" :
         query ? matches.length + " 位匹配" : "已载入 " + matches.length + " 位";
-      status.textContent = summary + (busy ? " · 正在查询…" : failure ? " · " + failure :
+      status.textContent = summary + (busy ? (localFallback && matches.length ? " · 本地列表，正在更新…" : " · 正在查询…") : failure ? " · " + failure :
         query && !matches.length ? " · 换个关键词试试" : " · 点标签找同类");
       if (matches.length > shown || (!busy && (failure || tagMore || (!query && !done)))) {
         const more = element("button", "link", matches.length > shown ? "显示更多" : failure ? "重试" : "加载更多博主");
@@ -1815,6 +1822,8 @@
       job = null;
       busy = false;
     }
+    const reason = error => /^(HTTP [0-9]{3}|请求超时|无效的博主列表|分页停滞|空列表)$/.test(error?.message)
+      ? error.message : "无法连接接口";
     async function load() {
       cancelQuery();
       const request = job = new AbortController();
@@ -1832,16 +1841,22 @@
             const tagPage = await fetchXDirectoryPage("tags/" + encodeURIComponent(q) + "/users?limit=25&offset=" + tagOffset + "&sort=weight", request.signal);
             return { ...tagPage, byTag: true };
           } catch (error) {
-            if (request.signal.aborted || tagOffset) throw error;
+            if (request.signal.aborted || tagOffset || !/^HTTP (400|404|405|422|501)$/.test(error.message)) throw error;
             // Older deployments only support the sidebar's short search.
           }
         }
-        return fetchXDirectoryPage(path, request.signal);
+        const page = await fetchXDirectoryPage(path, request.signal);
+        if (paths.length > 1 && request === job) {
+          for (const card of page.rows) remember(card, hits);
+          render();
+        }
+        return page;
       }));
       if (request !== job) return;
       for (const result of pages) {
         if (result.status === "rejected") {
-          failure = pages.some(p => p.status === "fulfilled") ? "部分查询失败" : "联网失败，仅显示本地结果";
+          failure = pages.some(p => p.status === "fulfilled") ? "部分查询失败" :
+            "联网失败（" + reason(result.reason) + "），仅显示本地结果";
           continue;
         }
         const page = result.value;
@@ -1987,6 +2002,11 @@
     }
     function showTotal(label) {
       const n = value => value.toLocaleString("zh-CN");
+      if (!scan.count) {
+        totals.hidden = false;
+        totals.textContent = label + (result ? " · 上次合计 " + n(result.count) + " 位博主" : "");
+        return;
+      }
       const parts = [label + " " + n(scan.count) + " 位博主"];
       for (const [field, unit] of [["total","条媒体"],["photos","张图片"],["videos","个视频"]]) {
         if (scan.missing[field]) parts.push(unit.slice(1) + "缺 " + n(scan.missing[field]) + " 人数据");
@@ -2007,7 +2027,7 @@
         totals.append(restart);
       }
     }
-    const result = readStats(true);
+    let result = readStats(true);
     const progress = readStats(false);
     scan = progress && (!result || progress.savedAt > result.savedAt) ? progress : result;
     if (scan) {
@@ -2022,7 +2042,7 @@
         } catch (error) {
           signal.throwIfAborted();
           if (attempt >= 2 || /^HTTP 4/.test(error.message)) throw error;
-          showTotal("网络波动，正在重试 · 已统计");
+          showTotal("统计" + reason(error) + "，重试 " + (attempt + 1) + "/2" + (scan.count ? " · 已统计" : ""));
           await waitWithSignal(new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1))), signal);
         }
       }
@@ -2057,15 +2077,17 @@
           scan.done = page.done;
           scan.after = cursor || scan.after;
           saveStats();
+          if (scan.done) result = scan;
           showTotal(scan.done ? "公开列表合计" : "统计中");
           if (!scan.done) await waitWithSignal(new Promise(resolve => setTimeout(resolve, 800)), request.signal);
         }
-      } catch {
+      } catch (error) {
         running = null;
-        showTotal(request.signal.aborted ? "已暂停，已统计" : "读取中断，已统计");
+        const label = request.signal.aborted ? "已暂停" : "统计读取中断（" + reason(error) + "）";
+        showTotal(label + (scan.count ? " · 已统计" : ""));
       } finally {
         running = null;
-        stats.textContent = scan.done ? "重新统计" : "继续统计";
+        stats.textContent = scan.done ? "重新统计" : scan.count ? "继续统计" : "重试统计";
       }
     }
     stats.onclick = runStats;
@@ -4745,7 +4767,8 @@
     img.decoding = "async";
     applyInitialAspectRatio(img, url, 16 / 9);
     img.referrerPolicy = shouldKeepReferrer(poster) ? "no-referrer-when-downgrade" : "no-referrer";
-    img.src = poster;
+    const rendition = state.xProfiles ? xGridPreview(poster) : poster;
+    img.src = rendition;
     img.addEventListener("load", () => {
       rememberMediaRatio(url, img.naturalWidth || 0, img.naturalHeight || 0);
       if (img.naturalWidth > 0 && img.naturalHeight > 0) img.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
@@ -4755,6 +4778,10 @@
     }, { once: true });
     img.addEventListener("error", () => {
       if (img.isConnected === false) return;
+      if (rendition !== poster && img.src === rendition) {
+        img.src = poster;
+        return;
+      }
       if (img.dataset.fallbackTried === "true") {
         state.posterByImage.delete(keyForUrl(url));
         state.previewPosterCache.delete(keyForUrl(url));
@@ -4804,15 +4831,17 @@
 
   function ensureVideoPreviewObserver() {
     if (state.videoPreviewObserver) return state.videoPreviewObserver;
+    const margin = state.xProfiles && state.stage ? tileMediaRange().videoAhead || 360 : 360;
     state.videoPreviewObserver = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         const target = entry.target;
         const video = target.__flowLensPreviewVideo || target;
         state.videoPreviewObserver?.unobserve(target);
-        queueVideoPreview(video);
+        queueVideoPreview(video, true);
       }
-    }, { root: state.stage || null, rootMargin: "360px 0px", threshold: 0.01 });
+      pumpVideoPreviewQueue();
+    }, { root: state.stage || null, rootMargin: margin + "px 0px", threshold: 0.01 });
     return state.videoPreviewObserver;
   }
 
@@ -4824,11 +4853,11 @@
     ensureVideoPreviewObserver().observe(video);
   }
 
-  function queueVideoPreview(video) {
+  function queueVideoPreview(video, batch = false) {
     if (!video?.isConnected || video.dataset.previewLoaded === "true" || video.dataset.previewQueued === "true") return;
     video.dataset.previewQueued = "true";
     state.videoPreviewQueue.push(video);
-    pumpVideoPreviewQueue();
+    if (!batch) pumpVideoPreviewQueue();
   }
 
   function pumpVideoPreviewQueue() {
@@ -4837,6 +4866,9 @@
       .filter((video) => video?.isConnected && video.dataset.previewLoaded !== "true")
       .sort((a, b) => videoPreviewDistance(a) - videoPreviewDistance(b));
     while (state.videoPreviewLoading < VIDEO_PREVIEW_CONCURRENCY && state.videoPreviewQueue.length) {
+      // Reserve a slot for a newly visible card during long offscreen requests.
+      if (state.xProfiles && state.videoPreviewLoading >= VIDEO_PREVIEW_CONCURRENCY - 1
+        && videoPreviewDistance(state.videoPreviewQueue[0]) > 0) break;
       const video = state.videoPreviewQueue.shift();
       if (!video?.isConnected || video.dataset.previewLoaded === "true") continue;
       startVideoPreviewLoad(video);
@@ -5058,14 +5090,17 @@
     if (request.profile || mobilePlayback) {
       // A slow first byte is common on the profile CDN. Count idle time, not
       // download duration. Errors still move to the next host immediately.
-      const idleLimit = index === 0 ? 8000 : 6000;
+      // A grid preview has a ten-second deadline for both hosts together.
+      // Preserve a progressing transfer, but leave time for the backup CDN.
+      const preview = request.profile && !request.autoplay && video.dataset.previewLoading === "true";
+      const idleLimit = index === 0 ? (preview ? 3200 : 8000) : 6000;
       const checkIdle = () => {
         if (!stillLoading()) return;
         const now = Date.now();
         const idle = now - (request.progressAt || request.startedAt);
         const remaining = mobilePlayback
           ? (request.progressAt || index > 0 || request.sources.length === 1 ? 15000 : idleLimit) - idle
-          : Math.min(idleLimit - idle, 30000 - (now - request.startedAt));
+          : Math.min((preview && request.progressAt ? 6000 : idleLimit) - idle, 30000 - (now - request.startedAt));
         if (remaining > 0) {
           video.dataset.loadTimer = String(window.setTimeout(checkIdle, remaining));
         } else {
@@ -5264,7 +5299,7 @@
   // Use the same rendition for warm-up and the grid. Never rewrite signed
   // or unfamiliar links. Downloads and the lightbox still use the original.
   function xGridPreview(url) {
-    if (!/^https:\/\/video-cf\.twimg\.com\/media\//.test(url) || !/[?&]name=(?:orig|large)(?:&|$)/.test(url)) return url;
+    if (!/^https:\/\/video-cf\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(url) || !/[?&]name=(?:orig|large)(?:&|$)/.test(url)) return url;
     const params = new URL(url).searchParams;
     if (![...params.keys()].every(k => k === "name" || k === "format")) return url;
     const width = (state.stage?.clientWidth || window.innerWidth) / Math.max(1, state.columns || 3);
@@ -5313,7 +5348,7 @@
       for (const item of data.timeline.slice(0, 36)) {
         const url = x810114MediaUrl(item);
         if (!url || !MEDIA_EXT.test(url) || !mediaMatchesFilter(url) || isBlockedPromoItem(item)) continue;
-        const src = isVideoUrl(url) ? x810114PosterUrl(item) : xGridPreview(url);
+        const src = xGridPreview(isVideoUrl(url) ? x810114PosterUrl(item) : url);
         if (!src || !/^https:\/\/video-cf\.twimg\.com\//.test(src)) continue;
         const img = new Image();
         img.referrerPolicy = "no-referrer";
@@ -6541,9 +6576,13 @@
     state.stage.addEventListener("click", onStageCaptureClick, true);
     if (location.hostname === "x.810114.xyz" || location.hostname === "flj-park.com") {
       state.grid.addEventListener("pointerover", queueGridVideoIntent);
+      if (state.xProfiles) state.grid.addEventListener("pointerdown", queueGridVideoIntent, { passive: true });
       state.grid.addEventListener("pointerout", event => {
         const tile = state.gridVideoIntent?.tile;
-        if (tile && !tile.contains(event.relatedTarget)) clearGridVideoIntent();
+        if (!tile || tile.contains(event.relatedTarget)) return;
+        if (!state.xProfiles) return clearGridVideoIntent();
+        state.gridVideoIntent.pointed = false;
+        scheduleTileMediaReconcile(120);
       });
     }
     state.stage.addEventListener("pointerdown", onStagePointerDown);
@@ -6819,14 +6858,17 @@
     const ahead = limited ? Math.min(height, 800)
       : Math.min(5200, height * (compact ? 3.5 : 4.5), Math.max(1200, height * 1.9, speed * 850));
     const behind = limited ? 400 : Math.min(1200, Math.max(720, height));
+    const videoAhead = state.xProfiles && state.settings?.videoPreview !== false && !limited
+      ? Math.min(5600, Math.max(1800, height * (connection?.effectiveType === "3g" ? 2 : 4))) : 0;
     return {
+      videoAhead,
       up: velocity < 0 ? ahead : behind,
       down: velocity < 0 ? behind : ahead,
       reverse: velocity < 0,
       fast: speed > 1.5,
       forwardLimit: limited ? 6 : connection?.effectiveType === "3g" ? 24 : compact ? 42 : 44,
       trailingLimit: limited ? 3 : 12,
-      pageAhead: limited || velocity < 0 ? Math.max(900, height * 1.5) : ahead + height
+      pageAhead: limited || velocity < 0 ? Math.max(900, height * 1.5) : Math.max(ahead, videoAhead) + height
     };
   }
 
@@ -6850,7 +6892,8 @@
     const viewport = state.stage.getBoundingClientRect();
     if (state.tileScrollTop == null) state.tileScrollTop = state.stage.scrollTop;
     const range = tileMediaRange();
-    const top = viewport.top - range.up, bottom = viewport.bottom + range.down;
+    const top = viewport.top - Math.max(range.up, range.reverse ? range.videoAhead : 0);
+    const bottom = viewport.bottom + Math.max(range.down, range.reverse ? 0 : range.videoAhead);
     const columns = state.masonryColumns.filter(column => column.isConnected);
     const groups = columns.length ? columns.map(column => column.children)
       : [state.grid.querySelectorAll(".xiv-tile:not([hidden])")];
@@ -6878,18 +6921,26 @@
           visible.push({ tile, rect, mounted: true, priority: "high" });
           continue;
         }
-        // Do not build distant video frames just to prefetch still images.
         const url = tile.dataset.url;
-        if (distance > 1000 && isVideoUrl(url) && !state.posterByImage.has(keyForUrl(url))) continue;
         const ahead = above === range.reverse;
+        const extra = distance > (above ? range.up : range.down);
+        const video = isVideoUrl(url);
+        if (extra && !video) continue;
+        const frame = video && !state.posterByImage.has(keyForUrl(url)) && !state.previewPosterCache?.has(keyForUrl(url));
+        if (frame && distance > (ahead && range.videoAhead || 1000)) continue;
         const priority = ahead && distance < 900 ? "auto" : "low";
-        (ahead ? forward : trailing).push({ tile, rect, mounted: true, distance, priority });
+        (ahead ? forward : trailing).push({ tile, rect, mounted: true, distance, priority, frame, extra });
       }
     }
     // Independent limits prevent rows crossing the back edge from repeatedly
     // evicting and re-requesting the last row of the forward buffer.
     const nearest = (a, b) => a.distance - b.distance;
-    const updates = visible.concat(forward.sort(nearest).slice(0, range.forwardLimit),
+    let frames = 0, extra = 0;
+    const upcoming = forward.sort(nearest).filter(item => {
+      if (range.videoAhead && item.frame && ++frames > 6) return false;
+      return !item.extra || ++extra <= 12;
+    }).slice(0, range.forwardLimit);
+    const updates = visible.concat(upcoming,
       trailing.sort(nearest).slice(0, range.trailingLimit));
     const keep = new Set(updates.map(item => item.tile));
     const release = [];
@@ -6905,6 +6956,7 @@
       state.nearMediaTiles.add(tile);
       setTileMediaMounted(tile, true, rect, priority);
     }
+    if (state.xProfiles) planGridVideo(visible, upcoming, viewport, range);
     if (range.fast) {
       if (state.albumGridLoads?.size) stopAlbumGridLoads();
       scheduleTileMediaReconcile(320);
@@ -9355,7 +9407,65 @@
     if (intent.url !== keepUrl) discardVideoPreload(intent.url);
   }
 
+  function canWarmGridVideo() {
+    const connection = navigator.connection;
+    return state.active && state.lightbox.dataset.active !== "true" && !document.hidden
+      && state.settings?.videoPreview !== false && !connection?.saveData
+      && !/^(?:(?:slow-)?2g|3g)$/.test(connection?.effectiveType || "");
+  }
+
+  // Warm a single reusable player. Wait for the candidate to settle so a
+  // fling across many rows does not issue a request for each passing clip.
+  function warmGridVideo(tile, pointed = false, pressed = false) {
+    const url = normalizeMediaUrl(tile.dataset.url);
+    const previous = state.gridVideoIntent;
+    if (previous?.tile === tile && previous.url === url) {
+      if (state.videoPreloads.has(url) || (!pressed && (!pointed || previous.pointed))) {
+        previous.pointed ||= pointed;
+        return;
+      }
+    }
+    clearGridVideoIntent(url);
+    const intent = state.gridVideoIntent = { tile, url, pointed };
+    const start = () => {
+      if (intent !== state.gridVideoIntent || !canWarmGridVideo() || !tile.isConnected
+        || tile.hidden || normalizeMediaUrl(tile.dataset.url) !== url || state.videoPreloads.size) return;
+      startVideoPreload(url, false, true);
+    };
+    if (pressed) start();
+    else intent.timer = setTimeout(start, pointed ? 80 : 180);
+  }
+
+  function planGridVideo(visible, upcoming, viewport, range) {
+    if (!canWarmGridVideo()) return clearGridVideoIntent();
+    const current = state.gridVideoIntent;
+    if (current?.pointed && visible.some(item => item.tile === current.tile)) return;
+    if (range.fast) {
+      if (current && (!state.nearMediaTiles.has(current.tile) || !state.videoPreloads.has(current.url))) clearGridVideoIntent();
+      return;
+    }
+    // A card without a poster already has its own first-frame request.
+    const eligible = ({ tile }) => isVideoUrl(tile.dataset.url) && tile.querySelector(":scope > img")
+      && videoSourceCandidates(tile.dataset.url).length > 1;
+    const center = (viewport.top + viewport.bottom) / 2;
+    const distance = ({ rect }) => Math.abs((rect.top + rect.bottom) / 2 - center);
+    const candidate = visible.filter(eligible).sort((a, b) => distance(a) - distance(b))[0]
+      || upcoming.find(eligible);
+    if (candidate) warmGridVideo(candidate.tile);
+    else clearGridVideoIntent();
+  }
+
   function queueGridVideoIntent(event) {
+    if (state.xProfiles) {
+      const pressed = event.type === "pointerdown";
+      if (pressed ? event.button !== 0 : event.pointerType !== "mouse" || event.buttons) return;
+      const tile = event.target.closest?.(".xiv-tile");
+      if (canWarmGridVideo() && tile && !tile.hidden && isVideoUrl(tile.dataset.url)
+        && tile.querySelector(":scope > img") && videoSourceCandidates(tile.dataset.url).length > 1) {
+        warmGridVideo(tile, true, pressed);
+      }
+      return;
+    }
     if (event.pointerType !== "mouse" || event.buttons || !state.active || state.lightbox.dataset.active === "true"
       || state.settings?.videoPreview === false || navigator.connection?.saveData
       || /^(?:(?:slow-)?2g|3g)$/.test(navigator.connection?.effectiveType || "")) return;
@@ -9401,8 +9511,8 @@
     const urls = new Set();
     const limited = navigator.connection?.saveData || /^(?:slow-)?2g$/.test(navigator.connection?.effectiveType || "");
     if (limited) return [];
-    const limit = !current || window.location?.hostname === "x.810114.xyz" || window.innerWidth <= 820
-      || navigator.connection?.effectiveType === "3g" ? 1 : VIDEO_PRELOAD_AHEAD;
+    const limit = !current || window.innerWidth <= 820 || navigator.connection?.effectiveType === "3g"
+      ? 1 : window.location?.hostname === "x.810114.xyz" ? 2 : VIDEO_PRELOAD_AHEAD;
     for (let step = 1; step < state.images.length && urls.size < limit; step += 1) {
       const index = (state.index + step) % state.images.length;
       const url = state.images[index];
@@ -9469,7 +9579,7 @@
     }
   }
 
-  function startVideoPreload(url, metadataOnly = false) {
+  function startVideoPreload(url, metadataOnly = false, grid = false) {
     const player = createLightboxVideoPlayer(url);
     const { video, frame } = player;
     if (metadataOnly) video.preload = "metadata";
@@ -9487,6 +9597,7 @@
     const ready = () => {
       if (video.readyState < 2) return;
       clearTimeout(timer);
+      if (grid && !player.active) video.preload = "metadata";
       refill();
     };
     const timer = setTimeout(() => { if (video.readyState < 2) failed(); }, 30000);
