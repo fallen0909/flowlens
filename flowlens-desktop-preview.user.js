@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlowLens desktop
 // @namespace    local.flowlens.desktop
-// @version      2.1.4
+// @version      2.1.5
 // @description  FlowLens desktop release.
 // @match        *://*/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
 
 // FlowLens module: src/core/version.js
 (() => {
-  const VERSION = "2.1.4";
+  const VERSION = "2.1.5";
   window.__FlowLensVersion = Object.freeze({ name: "FlowLens", version: VERSION, channel: "stable", releaseDate: "2026-12-29", features: Object.freeze(["settings-modules", "reliable-slideshow", "video-auto-advance", "flj-park-feed", "x810114-fast-start", "x810114-directory", "gallery-locale-dedupe", "gallery-previews", "xchina-album-pagination", "visible-media-recovery", "compact-media-filter", "mobile-video-gestures"]), source: "src/core/version.js" });
   window.__FLOWLENS_VERSION__ = VERSION;
   window.__flowLensGetVersion = () => window.__FlowLensVersion;
@@ -3006,36 +3006,69 @@
     }
   }
 
-  async function fetchXDirectoryPage(path, signal) {
-    const url = "https://x.moonchan.xyz/api/twitter/v2/" + path;
+  async function fetchXDirectoryPage(path, signal, { stats = false, legacy = false } = {}) {
+    const root = "https://x.moonchan.xyz/api/twitter/";
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
-    const statsRequest = path.startsWith("users?limit=100");
-    const timeout = setTimeout(cancel, statsRequest ? 11000 : 7500);
-    try {
-      let data;
+    const timeout = setTimeout(cancel, stats ? 11000 : 7500);
+    // Match the public sidebar's two response formats and cursor conventions.
+    const args = new URLSearchParams(path.split("?")[1]);
+    const after = args.get("after");
+    const classic = path.startsWith("users?") ? "?list=users" + (after ? "&after=" + encodeURIComponent(after) : "")
+      : path.startsWith("search?") ? "?by=" + args.get("by") + "&search=" + encodeURIComponent(args.get("q")) : "";
+    async function read(suffix) {
+      const url = root + suffix;
+      let response;
       try {
-        let response = await fetch(url, { credentials: "omit", signal: controller.signal });
-        if ([400, 422].includes(response.status) && path.includes("limit=100")) {
-          response = await fetch(url.replace("limit=100", "limit=25"), { credentials: "omit", signal: controller.signal });
-        }
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        data = await response.json();
+        response = await fetch(url, { credentials: "omit", signal: controller.signal });
       } catch (error) {
         controller.signal.throwIfAborted();
         if (!(error instanceof TypeError)) throw error;
         const reply = await waitWithSignal(fetchTextViaBackground(url, location.href, controller.signal, 6000), controller.signal);
-        if (!reply?.ok) throw error;
-        data = JSON.parse(reply.text);
+        if (reply?.ok) return JSON.parse(reply.text);
+        if (/^HTTP \d{3}$/.test(reply?.error)) throw new Error(reply.error);
+        throw error;
+      }
+      if (!response.ok) {
+        const error = new Error("HTTP " + response.status);
+        const retry = response.headers?.get("Retry-After");
+        const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+        if (Number.isFinite(until) && until > Date.now()) error.retryAt = until;
+        throw error;
+      }
+      return response.json();
+    }
+    try {
+      let data, primaryError;
+      if (!legacy || !classic) {
+        try {
+          data = await read("v2/" + path);
+        } catch (error) {
+          controller.signal.throwIfAborted();
+          if (!classic || error.retryAt || !/^HTTP (403|404|405|410|422)$/.test(error.message)) throw error;
+          primaryError = error;
+          legacy = true;
+        }
+      }
+      if (legacy && classic) {
+        try {
+          data = await read(classic);
+        } catch (error) {
+          // Preserve the primary refusal if the compatibility endpoint is absent.
+          if (primaryError?.message === "HTTP 403" && !error.retryAt && /^HTTP (404|405|410)$/.test(error.message)) throw primaryError;
+          throw error;
+        }
       }
       controller.signal.throwIfAborted();
       const rows = Array.isArray(data) ? data : data?.users;
       if (!Array.isArray(rows) || data.error || rows.some(row => !/^[A-Za-z0-9_]{1,64}$/.test(row?.username || ""))) {
         throw new Error("无效的博主列表");
       }
-      return { rows, total: Number.isSafeInteger(data.total) ? data.total : null,
+      // An empty fallback at a previously unverified cursor is not proof of completion.
+      if (stats && primaryError && !rows.length) throw primaryError;
+      return { rows, legacy, total: Number.isSafeInteger(data.total) ? data.total : null,
         done: data.has_more === false || (!rows.length && data.has_more !== true) };
     } catch (error) {
       if (controller.signal.aborted && !signal.aborted) throw new Error("请求超时");
@@ -3099,6 +3132,21 @@
     const urlFor = id => location.origin + "/" + cards.get(id).username;
     let filter, active, lastCard, after = "", done = false, busy = false, failure = "";
     let job, timer, shown = 35, matches = [], tagOffset = 0, tagTotal = null, tagMore = false;
+    let simpleTags = false;
+    const listGate = { until: 0 }, searchGate = { until: 0 };
+    function noteRestriction(error, gate) {
+      if (!error.retryAt && !/^HTTP (403|429)$/.test(error.message)) return;
+      const until = error.retryAt || Date.now() + 60000;
+      const targets = error.retryAt || error.message === "HTTP 429" ? [listGate, searchGate] : [gate];
+      for (const item of targets) {
+        if (until > item.until) Object.assign(item, { until, code: error.message });
+      }
+    }
+    function waitLabel(gate) {
+      const time = new Date(gate.until).toLocaleString("zh-CN", { hour12: false });
+      const label = gate.code === "HTTP 403" ? "访问被拒绝" : gate.code === "HTTP 429" ? "接口限流" : "接口暂不可用";
+      return label + "（" + gate.code + "），" + time + " 后可重试";
+    }
     const element = (type, cls, text) => {
       const node = document.createElement(type);
       node.className = "xd-" + cls;
@@ -3206,7 +3254,8 @@
       const summary = tagOnly && tagTotal != null ? "标签共 " + tagTotal + " 人 · 显示 " + Math.min(matches.length, shown) + " 人" :
         query ? matches.length + " 位匹配" : "已载入 " + matches.length + " 位";
       status.textContent = summary + (busy ? (localFallback && matches.length ? " · 本地列表，正在更新…" : " · 正在查询…") : failure ? " · " + failure :
-        query && !matches.length ? " · 换个关键词试试" : " · 点标签找同类");
+        query && !matches.length ? " · 换个关键词试试" :
+        tagOnly && simpleTags ? " · 站内搜索及本地结果" : " · 点标签找同类");
       if (matches.length > shown || (!busy && (failure || tagMore || (!query && !done)))) {
         const more = element("button", "link", matches.length > shown ? "显示更多" : failure ? "重试" : "加载更多博主");
         more.classList.add("xd-more");
@@ -3224,23 +3273,30 @@
       ? error.message : "无法连接接口";
     async function load() {
       cancelQuery();
+      const raw = search.value.trim(), q = raw.replace(/^[@#]/, "").trim();
+      const gate = q ? searchGate : listGate;
+      if (Date.now() < gate.until) {
+        failure = waitLabel(gate) + "，仅显示本地结果";
+        render();
+        return;
+      }
       const request = job = new AbortController();
       busy = true;
       failure = "";
       render();
-      const raw = search.value.trim(), q = raw.replace(/^[@#]/, "").trim();
       const byTag = raw.startsWith("#") && q && q !== "." && q !== "..";
       const modes = raw.startsWith("#") ? ["tag"] : raw.startsWith("@") ? ["username"] : ["username", "nick", "tag"];
-      const paths = q ? modes.map(by => "search?" + new URLSearchParams({ q, by, limit: "100" })) :
+      const paths = q ? modes.map(by => "search?" + new URLSearchParams({ q, by, limit: "25" })) :
         ["users?limit=25" + (after ? "&after=" + encodeURIComponent(after) : "")];
       const pages = await Promise.allSettled(paths.map(async path => {
-        if (byTag) {
+        if (byTag && !simpleTags) {
           try {
             const tagPage = await fetchXDirectoryPage("tags/" + encodeURIComponent(q) + "/users?limit=25&offset=" + tagOffset + "&sort=weight", request.signal);
             return { ...tagPage, byTag: true };
           } catch (error) {
-            if (request.signal.aborted || tagOffset || !/^HTTP (400|404|405|422|501)$/.test(error.message)) throw error;
-            // Older deployments only support the sidebar's short search.
+            if (request.signal.aborted || error.retryAt || tagOffset || !/^HTTP (400|403|404|405|422|501)$/.test(error.message)) throw error;
+            // Stick to the sidebar's tag search if extended pagination is unavailable.
+            simpleTags = true;
           }
         }
         const page = await fetchXDirectoryPage(path, request.signal);
@@ -3253,8 +3309,9 @@
       if (request !== job) return;
       for (const result of pages) {
         if (result.status === "rejected") {
-          failure = pages.some(p => p.status === "fulfilled") ? "部分查询失败" :
-            "联网失败（" + reason(result.reason) + "），仅显示本地结果";
+          noteRestriction(result.reason, gate);
+          failure = pages.some(p => p.status === "fulfilled") ? "部分查询失败" : Date.now() < gate.until
+            ? waitLabel(gate) + "，仅显示本地结果" : "联网失败（" + reason(result.reason) + "），仅显示本地结果";
           continue;
         }
         const page = result.value;
@@ -3432,16 +3489,45 @@
       showTotal(scan.done ? "公开列表合计" : "上次已统计");
       stats.textContent = scan.done ? "重新统计" : "继续统计";
     }
-    async function statsPage(signal) {
-      const path = "users?limit=100" + (scan.after ? "&after=" + encodeURIComponent(scan.after) : "");
+    // Cancel the actual timer too, including when the user exits during a cooldown.
+    function delayStats(ms, signal) {
+      signal.throwIfAborted();
+      return new Promise((resolve, reject) => {
+        const abort = () => { clearTimeout(id); reject(signal.reason); };
+        const id = setTimeout(() => {
+          signal.removeEventListener("abort", abort);
+          resolve();
+        }, ms);
+        signal.addEventListener("abort", abort, { once: true });
+      });
+    }
+    async function statsPage(signal, legacy) {
+      const path = "users?limit=25" + (scan.after ? "&after=" + encodeURIComponent(scan.after) : "");
+      let waited = false;
       for (let attempt = 0; ; attempt++) {
+        const remaining = listGate.until - Date.now();
+        if (remaining > 0) {
+          if (waited || remaining > 300000) throw new Error(listGate.code);
+          showTotal(waitLabel(listGate) + "，届时自动继续" + (scan.count ? " · 已统计" : ""));
+          waited = true;
+          await delayStats(remaining, signal);
+          signal.throwIfAborted();
+          if (Date.now() < listGate.until) throw new Error(listGate.code);
+          legacy = false;
+          showTotal("正在恢复统计");
+        }
         try {
-          return await fetchXDirectoryPage(path, signal);
+          return await fetchXDirectoryPage(path, signal, { stats: true, legacy });
         } catch (error) {
           signal.throwIfAborted();
+          noteRestriction(error, listGate);
+          if (Date.now() < listGate.until) {
+            if (waited) throw error;
+            continue;
+          }
           if (attempt >= 2 || /^HTTP 4/.test(error.message)) throw error;
           showTotal("统计" + reason(error) + "，重试 " + (attempt + 1) + "/2" + (scan.count ? " · 已统计" : ""));
-          await waitWithSignal(new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1))), signal);
+          await delayStats(2000 * (attempt + 1), signal);
         }
       }
     }
@@ -3450,11 +3536,15 @@
       if (!scan || scan.done) scan = { names: new Set(), count: 0, after: "", photos: 0, videos: 0, total: 0,
         missing: { photos: 0, videos: 0, total: 0 } };
       const request = running = new AbortController();
+      // Start each explicit resume with the current public API. Reuse a working
+      // sidebar fallback across pages in this run, without probing a failed path.
+      let legacy = false;
       stats.textContent = "暂停统计";
       showTotal("统计中");
       try {
         while (!scan.done) {
-          const page = await statsPage(request.signal);
+          const page = await statsPage(request.signal, legacy);
+          legacy = page.legacy;
           request.signal.throwIfAborted();
           const before = scan.names.size;
           const cursor = page.rows.at(-1)?.username;
@@ -3462,6 +3552,9 @@
           if (!cursor && !before) throw new Error("空列表");
           for (const card of page.rows) {
             const id = key(card.username);
+            // Reuse cards already read this session for offline searches.
+            // Only the existing counts and cursor are persisted.
+            remember(card, null, false);
             if (scan.names.has(id)) continue;
             scan.names.add(id);
             for (const [field, value] of Object.entries(xDirectoryCounts(card))) {
@@ -3477,11 +3570,12 @@
           saveStats();
           if (scan.done) result = scan;
           showTotal(scan.done ? "公开列表合计" : "统计中");
-          if (!scan.done) await waitWithSignal(new Promise(resolve => setTimeout(resolve, 800)), request.signal);
+          if (!scan.done) await delayStats((busy || legacy) ? 4000 : 2000, request.signal);
         }
       } catch (error) {
         running = null;
-        const label = request.signal.aborted ? "已暂停" : "统计读取中断（" + reason(error) + "）";
+        const label = request.signal.aborted ? "已暂停" : Date.now() < listGate.until
+          ? "统计已暂停，" + waitLabel(listGate) : "统计读取中断（" + reason(error) + "）";
         showTotal(label + (scan.count ? " · 已统计" : ""));
       } finally {
         running = null;
@@ -15485,5 +15579,5 @@
 
 
 (() => {
-  window.__FLOWLENS_VERSION__ = "2.1.4";
+  window.__FLOWLENS_VERSION__ = "2.1.5";
 })();
